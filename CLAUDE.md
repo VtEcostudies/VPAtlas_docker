@@ -65,6 +65,7 @@ docker compose -f docker-compose-vpatlas.yml up -d --build ui_vp  # Rebuild UI o
 ./db_restore.sh                                              # Legacy restore from db_backup/*.backup (used by deploy scripts)
 ./test_stack.sh                                              # Full smoke suite (must run after every deploy)
 ./ui_vp/uiVPAtlas/test-offline-serve.sh                      # Just the offline-deliverability slice
+./db_pool_ingest/ingest_pools.sh <file.geojson> --date YYYY-MM-DD [--apply]  # Load a VCGI LiDAR/CIR pool batch (dry run by default). New data files go in db_pool_ingest/data_to_ingest/ — see db_pool_ingest/README.md
 ```
 
 The `db_dump_restore/` pipeline mirrors LoonWeb's so the two projects' backup
