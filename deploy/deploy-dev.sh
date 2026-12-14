@@ -61,7 +61,7 @@ require_remote_checkout() {
 
 show_version() {
     local v
-    v=$(ssh_cmd "docker exec ui_vp cat /opt/ui/uiVPAtlas/explore/manifest.json" 2>/dev/null | \
+    v=$(ssh_cmd "docker exec ui_vp cat /opt/ui/uiVPAtlas/manifest.json" 2>/dev/null | \
         python3 -c "import sys,json; print(json.load(sys.stdin)['version'])" 2>/dev/null || echo "?")
     echo ""
     echo "$1: https://dev.vpatlas.org (v${v})"
@@ -119,8 +119,11 @@ db-restore)
         printf 'yy' | bash db_dump_restore/db_restore.sh vp \"\$DUMP\"
         echo 'Re-applying newer migrations...'
         $COMPOSE run --rm db_migrate_vp
-        # api_vp caches nothing about the DB, but restart it if it's running.
-        docker ps --format '{{.Names}}' | grep -qx api_vp && $COMPOSE restart api_vp || true"
+        # Restart what's running: api_vp reloads column lists, and ogc_vp
+        # (pg_featureserv) caches the catalog it could see at startup.
+        for s in api_vp ogc_vp; do
+            docker ps --format '{{.Names}}' | grep -qx \$s && $COMPOSE restart \$s || true
+        done"
     echo "DB restore complete."
     ;;
 

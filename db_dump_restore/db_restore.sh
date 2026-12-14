@@ -214,7 +214,25 @@ echo "Data restored"
 # =============================================================================
 echo ""
 echo "--- [4/4] Applying settings ---"
-echo "(VPAtlas uses default search_path; nothing to apply)"
+# db_backup.sh dumps with --no-acl, so grants don't survive a restore, and
+# the migrations that made them (019/020/022/025) are already recorded as
+# applied, so they won't re-run. Without these, pg_featureserv (ogc_vp)
+# reports "Collection not found" and the OGC / ArcGIS Online feed is dark.
+# pgfs_reader is the only non-superuser role with grants (checked on prod
+# 2026-12-14); the role itself comes from the dump's globals section.
+docker exec -i "${CONTAINER}" psql -U "${DB_USER}" -d "${DATABASE}" -v ON_ERROR_STOP=1 -q <<'EOF'
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pgfs_reader')
+       AND EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'ogc') THEN
+        GRANT USAGE ON SCHEMA ogc TO pgfs_reader;
+        GRANT SELECT ON ALL TABLES IN SCHEMA ogc TO pgfs_reader;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA ogc GRANT SELECT ON TABLES TO pgfs_reader;
+        RAISE NOTICE 'pgfs_reader grants on schema ogc re-applied';
+    END IF;
+END $$;
+EOF
+echo "Re-applied pgfs_reader grants on schema ogc (dumps carry no ACLs)"
 
 # =============================================================================
 # VERIFICATION
