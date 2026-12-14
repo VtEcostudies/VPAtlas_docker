@@ -1060,7 +1060,7 @@
                                 </div>
                                 <div class="est-count-toggle" data-target="visitWoodFrogEggHow"><span class="est-label">Est</span><span class="count-label">Count</span></div>
                             </div>
-                            <input type="hidden" id="visitWoodFrogEggHow" value="Estimate">
+                            <input type="hidden" id="visitWoodFrogEggHow" value="Estimated">
                         </div>
                         <div class="form-field"><label>Tadpoles</label>
                             <div class="presence-toggle" data-target="visitWoodFrogLarvae"><span class="toggle-off">Not Present</span><span class="toggle-on">Present</span></div>
@@ -1100,7 +1100,7 @@
                                 </div>
                                 <div class="est-count-toggle" data-target="visitSpsEggHow"><span class="est-label">Est</span><span class="count-label">Count</span></div>
                             </div>
-                            <input type="hidden" id="visitSpsEggHow" value="Estimate">
+                            <input type="hidden" id="visitSpsEggHow" value="Estimated">
                         </div>
                         <div class="form-field"><label>Larvae</label>
                             <div class="presence-toggle" data-target="visitSpsLarvae"><span class="toggle-off">Not Present</span><span class="toggle-on">Present</span></div>
@@ -1140,7 +1140,7 @@
                                 </div>
                                 <div class="est-count-toggle" data-target="visitJesaEggHow"><span class="est-label">Est</span><span class="count-label">Count</span></div>
                             </div>
-                            <input type="hidden" id="visitJesaEggHow" value="Estimate">
+                            <input type="hidden" id="visitJesaEggHow" value="Estimated">
                         </div>
                         <div class="form-field"><label>Larvae</label>
                             <div class="presence-toggle" data-target="visitJesaLarvae"><span class="toggle-off">Not Present</span><span class="toggle-on">Present</span></div>
@@ -1180,7 +1180,7 @@
                                 </div>
                                 <div class="est-count-toggle" data-target="visitBssaEggHow"><span class="est-label">Est</span><span class="count-label">Count</span></div>
                             </div>
-                            <input type="hidden" id="visitBssaEggHow" value="Estimate">
+                            <input type="hidden" id="visitBssaEggHow" value="Estimated">
                         </div>
                         <div class="form-field"><label>Larvae</label>
                             <div class="presence-toggle" data-target="visitBssaLarvae"><span class="toggle-off">Not Present</span><span class="toggle-on">Present</span></div>
@@ -1359,7 +1359,9 @@
                 toggle.addEventListener('click', function() {
                     let isExact = this.classList.toggle('exact');
                     let input = document.getElementById(this.dataset.target);
-                    if (input) input.value = isExact ? 'Count' : 'Estimate';
+                    // Canonical vocabulary (api_vp/_helpers/normalize_values.js):
+                    // 'Counted' / 'Estimated', not the old 'Count' / 'Estimate'.
+                    if (input) input.value = isExact ? 'Counted' : 'Estimated';
                 });
             });
 
@@ -2221,15 +2223,18 @@
                 let input = document.getElementById(toggle.dataset.target);
                 if (input && parseInt(input.value) > 0) toggle.classList.add('active');
             });
-            // Restore estimate/count toggles
-            document.querySelectorAll('.est-count-toggle').forEach(toggle => {
-                let input = document.getElementById(toggle.dataset.target);
-                if (input && input.value === 'Count') toggle.classList.add('exact');
-            });
-            // Restore EggHow hidden fields
+            // Restore EggHow hidden fields FIRST, then the toggles from them
+            // (the other order read the 'Estimated' default and showed every
+            // counted visit as Est). Older local drafts may still hold
+            // 'Count' / 'Estimate', so match on the stem and store canonical.
             ['visitWoodFrogEggHow','visitSpsEggHow','visitJesaEggHow','visitBssaEggHow'].forEach(f => {
                 let el = document.getElementById(f);
-                if (el && v[f]) el.value = v[f];
+                if (el && v[f]) el.value = /^count/i.test(v[f]) ? 'Counted'
+                                       : /^estimat/i.test(v[f]) ? 'Estimated' : v[f];
+            });
+            document.querySelectorAll('.est-count-toggle').forEach(toggle => {
+                let input = document.getElementById(toggle.dataset.target);
+                toggle.classList.toggle('exact', !!input && input.value === 'Counted');
             });
             // Visit-location triangle (the existing recorded GPS for this
             // visit, if any). Color matches the pool's status so it's

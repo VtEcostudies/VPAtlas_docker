@@ -16,6 +16,7 @@
 
 const db = require('_helpers/db_postgres');
 const pgUtil = require('_helpers/db_pg_util');
+const { normalizeVisit } = require('_helpers/normalize_values');
 
 // Column lists populated on startup (same pattern as other services)
 var mappedColumns = [];
@@ -112,6 +113,11 @@ async function createPoolAndVisit(body, user) {
         if (visitBody.visitObserverUserId == null) visitBody.visitObserverUserId = uid;
       }
     }
+
+    // Every writer normalises (as vpVisit.service create/update do). This path
+    // didn't, so new-pool visits stored the form's 'Estimate' (visits 3151,
+    // 3155 on prod) instead of the canonical 'Estimated'.
+    normalizeVisit(visitBody);
 
     const visitCols = pgUtil.parseColumns(visitBody, 1, [], visitColumns);
     const visitText = `INSERT INTO vpvisit (${visitCols.named}) VALUES (${visitCols.numbered}) RETURNING "visitId", "visitPoolId"`;
