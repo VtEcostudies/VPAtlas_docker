@@ -110,8 +110,10 @@ db-restore)
         [ -n \"\$DUMP\" ] || { echo 'No prod dump found'; exit 1; }
         echo \"Dump: \$DUMP\"
         $COMPOSE up -d db_vp
-        for i in \$(seq 1 60); do
-            docker exec db_vp pg_isready -U postgres -q && break; sleep 2
+        # Wait over TCP: on first boot the image's initdb runs a temporary
+        # socket-only server that pg_isready (socket) reports ready too early.
+        for i in \$(seq 1 90); do
+            docker exec db_vp pg_isready -h 127.0.0.1 -U postgres -q && break; sleep 2
         done
         # db_restore.sh asks twice (continue? / drop and recreate?).
         printf 'yy' | bash db_dump_restore/db_restore.sh vp \"\$DUMP\"

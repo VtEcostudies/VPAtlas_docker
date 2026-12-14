@@ -173,12 +173,39 @@ echo "--- [3/4] Restoring data ---"
 echo "  (This may take a while and show some warnings — that's normal)"
 
 # Decompress and pipe to psql. ON_ERROR_STOP=0 so that benign "already exists"
-# notices on extensions/roles don't abort the whole restore.
-gunzip -c "${DUMPFILE}" | docker exec -i "${CONTAINER}" psql \
+# errors on extensions/roles don't abort the whole restore.
+#
+# Two adjustments to the plain pg_dump stream (2026-12-14):
+#  1. pg_dump sets search_path to '' for the whole load. VPAtlas trigger and
+#     CHECK functions reference tables/functions unqualified (vpuser,
+#     valid_email(), ...), so under '' the COPY into vpuser fails, and every
+#     table whose rows depend on it fails with it: the restore "succeeded"
+#     with EMPTY tables. Load with search_path=public instead.
+#  2. session_replication_role=replica: user triggers don't fire during the
+#     load, so BEFORE INSERT triggers (vpmapped town/user lookups, etc.)
+#     can't rewrite the restored rows. Foreign keys are still validated when
+#     pg_dump adds them after the data.
+RESTORE_LOG="$(mktemp)"
+{
+    echo "SET session_replication_role = replica;"
+    gunzip -c "${DUMPFILE}" | \
+        sed "s/^SELECT pg_catalog.set_config('search_path', '', false);\$/SELECT pg_catalog.set_config('search_path', 'public', false);/"
+} | docker exec -i "${CONTAINER}" psql \
     -U "${DB_USER}" \
     -d "${DATABASE}" \
     -v ON_ERROR_STOP=0 \
-    2>&1 | grep -E "(ERROR|FATAL)" | grep -v "already exists" | head -20 || true
+    -q > "${RESTORE_LOG}" 2>&1 || true
+
+# Anything other than "already exists" (roles/extensions the image or a
+# previous run created) is a real failure: show it and fail the restore.
+REAL_ERRORS=$(grep -E "(ERROR|FATAL)" "${RESTORE_LOG}" | grep -v "already exists" || true)
+if [ -n "${REAL_ERRORS}" ]; then
+    echo "ERROR: the restore reported $(printf '%s\n' "${REAL_ERRORS}" | wc -l) error(s):"
+    printf '%s\n' "${REAL_ERRORS}" | head -40
+    echo "Full psql output: ${RESTORE_LOG}"
+    exit 1
+fi
+rm -f "${RESTORE_LOG}"
 
 echo "Data restored"
 
