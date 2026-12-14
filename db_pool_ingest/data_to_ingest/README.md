@@ -10,7 +10,7 @@ Once a file is loaded **on production**, move it to
 
 | File | What it is | Status |
 |---|---|---|
-| `new_vps_12Dec2026.geojson` | 1,590 new potential-pool points, LDR8117–LDR9706 (LiDAR, LiDAR+NDWI, CIR, NDWI) | Loaded on **local dev** 2026-12-13. Awaiting biologist review of 45 points within 40 m of existing pools (`LiDAR_Dec2026_pools_near_existing.xlsx`, in this folder; it goes to `data_ingested/` with the batch). Not on dev.vpatlas.org or prod. |
+| `../../lidar_pools/new_vps_14Dec2026.geojson` | 1,553 new potential-pool points, LDR8117–LDR9706 with gaps (LiDAR, LiDAR+NDWI, CIR, NDWI). The biologist's deduplicated version of `new_vps_12Dec2026.geojson` (1,590 points, now deleted): 37 points that duplicate existing pools were removed, including all 34 marked "Likely same pool" in `LiDAR_Dec2026_pools_near_existing.xlsx`. Nothing else changed. | Loaded on **local dev** 2026-12-14 (`--date 2026-12-14`), after the old 1,590-point batch was rolled back. Not on dev.vpatlas.org or prod. |
 | `LiDAR_Polygons_March2_2026.geojson` | 7,635 pool-outline polygons (`poolId`, `DetectionMethod`) for pools that already exist: 5,996 LDR, plus MLS, SDF, KWN, NEW and others | **Never ingested.** The target would be `vpmapped."mappedPoolBorder"`, which is empty for every pool today. 2 IDs (NEW1371, NEW1464) aren't in the database. `ingest_pools.sh` only loads points, so outlines need a separate step. |
 
 Load points with [`../ingest_pools.sh`](../ingest_pools.sh). See

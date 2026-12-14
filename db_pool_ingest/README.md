@@ -10,7 +10,7 @@ on production, move it to [`data_ingested/`](data_ingested/). The README in
 | Batch (`mappedSource`) | IDs | Count | Loaded |
 |---|---|---|---|
 | `New_VPs_March17_2026.geojson` | LDR1 – LDR8116 | 8116 | Mar 2026 (old one-off scripts, `VPAtlas_orig/VPAtlas-postgres-db/upgrade/db.17/`) |
-| `new_vps_12Dec2026.geojson` | LDR8117 – LDR9706 | 1590 | Dec 2026 (this tool): local dev only so far |
+| `lidar_pools/new_vps_14Dec2026.geojson` | LDR8117 – LDR9706 (37 gaps) | 1553 | Dec 2026 (this tool): biologist-deduplicated; replaces `new_vps_12Dec2026.geojson` (1590). Local dev only so far |
 
 ## Input file
 
