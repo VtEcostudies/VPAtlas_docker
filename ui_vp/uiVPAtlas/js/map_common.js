@@ -371,8 +371,28 @@ export function createBaseLayers() {
         'https://maps.vcgi.vermont.gov/arcgis/rest/services/EGC_services/IMG_VCGI_CIR_WM_CACHE/ImageServer/tile/{z}/{y}/{x}',
         { maxZoom: 20, attribution: 'VCGI CIR' }
     );
-    layers['VCGI Leaf-Off'] = L.tileLayer(
-        'https://maps.vcgi.vermont.gov/arcgis/rest/services/EGC_services/IMG_VCGI_CLR_WM_CACHE/ImageServer/tile/{z}/{y}/{x}',
+    // 2021-22 statewide 30 cm leaf-off orthos. VCGI publishes this as two
+    // cached Web Mercator services — 2021 flew the east, 2022 the west, with
+    // ~18 km of overlap in the middle. Same pixels as the statewide COG
+    // (STATEWIDE_2021-2022_30cm_LeafOFF_4Band.tif) but pre-tiled, so no
+    // client-side COG decoding. Edge tiles are transparent PNGs, so stacking
+    // the two gives a seamless mosaic; `bounds` (each service's extent) stops
+    // Leaflet requesting tiles outside a year's coverage, which VCGI answers
+    // with a JSON error body instead of an image.
+    const vcgiTile = svc => `https://maps.vcgi.vermont.gov/arcgis/rest/services/EGC_services/${svc}/ImageServer/tile/{z}/{y}/{x}`;
+    layers['VCGI Leaf-Off 2021-22'] = L.layerGroup([
+        L.tileLayer(vcgiTile('IMG_VCGI_CLR2021_WM_CACHE'), {
+            maxZoom: 20, bounds: [[43.8779, -72.3096], [45.0326, -71.4379]],
+            attribution: 'VCGI Leaf-Off 2021-22'
+        }),
+        L.tileLayer(vcgiTile('IMG_VCGI_CLR2022_WM_CACHE'), {
+            maxZoom: 20, bounds: [[42.7123, -73.4708], [45.0328, -72.1459]],
+            attribution: 'VCGI Leaf-Off 2021-22'
+        })
+    ]);
+    // VCGI's "Best of Color" mosaic — currently the 2024 flight.
+    layers['VCGI Leaf-Off (latest)'] = L.tileLayer(
+        vcgiTile('IMG_VCGI_CLR_WM_CACHE'),
         { maxZoom: 20, attribution: 'VCGI Leaf-Off Imagery' }
     );
 
@@ -392,6 +412,16 @@ export function createBaseLayers() {
     }
 
     return layers;
+}
+
+// Base layers that have been renamed. A user's saved map settings may still
+// hold the old name; map it forward so they land on the same imagery instead
+// of silently falling back to the page default.
+const RENAMED_BASE_LAYERS = {
+    'VCGI Leaf-Off': 'VCGI Leaf-Off (latest)',
+};
+export function resolveBaseLayerName(name) {
+    return RENAMED_BASE_LAYERS[name] || name;
 }
 
 // =============================================================================
@@ -583,7 +613,7 @@ export async function createMap(elementId, opts = {}) {
 
     // Base layers — restore saved selection
     let baseLayers = createBaseLayers();
-    let savedBase = settings.baseLayer || 'Esri Topo';
+    let savedBase = resolveBaseLayerName(settings.baseLayer) || 'Esri Topo';
     if (baseLayers[savedBase]) {
         baseLayers[savedBase].addTo(map);
     } else {

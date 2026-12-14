@@ -5,7 +5,7 @@
     Pool markers rendered on Canvas for performance (13.5K+ markers).
 */
 import {
-    createBaseLayers, loadBoundaryOverlays, addBoundaryOverlays, wireCombinedTooltip,
+    createBaseLayers, resolveBaseLayerName, loadBoundaryOverlays, addBoundaryOverlays, wireCombinedTooltip,
     getPoolColor, getSurveyLevel,
     poolTooltipText, poolPopupHtml,
     stateBounds,
@@ -105,7 +105,7 @@ export async function initMap(opts = {}) {
 
     // Base layers — restore saved selection
     let baseLayers = createBaseLayers();
-    let savedBase = settings.baseLayer || 'Google Satellite +';
+    let savedBase = resolveBaseLayerName(settings.baseLayer) || 'Google Satellite +';
     (baseLayers[savedBase] || baseLayers['Google Satellite +']).addTo(map);
 
     // Persist base layer changes

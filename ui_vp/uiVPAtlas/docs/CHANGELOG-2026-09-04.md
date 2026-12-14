@@ -1,6 +1,4 @@
-# Changelog — Snapshot 2026-09-04 (partial)
-
-Partial day's work; additional changes may land later under a follow-up 2026-09-04 changelog.
+# Changelog — Snapshot 2026-09-04
 
 ## v3.5.385 – v3.5.386
 
