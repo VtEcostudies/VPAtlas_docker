@@ -1,5 +1,35 @@
 # VPAtlas dev.vpatlas.org — Deployment Notes
 
+## Current setup (rebuilt 2026-12-14 on the new host)
+
+The old host was retired on 2026-11-22 (see `migrate-server.sh`). The dev
+stack wasn't migrated with it, so it was recreated on the **new prod host**.
+It runs beside prod in its own checkout:
+
+| | dev | prod |
+|---|---|---|
+| Checkout | `/home/ubuntu/VPAtlas_docker_development` | `/home/ubuntu/VPAtlas_docker_production` |
+| Containers | `db_vp`, `api_vp`, `ui_vp`, `ogc_vp` | `*_prod` |
+| Ports (all `127.0.0.1` for dev) | db 6550, api 4010, ui 8090, ogc 9010 | 6551, 4011, 8091, 9011 |
+| Data | newest prod nightly dump (`deploy-dev.sh db-restore`) | live |
+| Photos | none (`photo_data/` empty by decision) | 715 MB |
+| Email | **off** (`EMAIL_PASSWORD` empty: dev holds real users' addresses) | on |
+| JWT key | own random `API_SECRET` in dev `.env` | default key (open item) |
+
+First-time order: `init → db-restore → deploy → setup → test`. After that,
+`deploy` (or `ui`) is the routine step. It refuses to run with uncommitted
+changes to tracked files. Unlike the old script, it no longer commits
+everything for you.
+
+`setup` replaces the 503 placeholder vhost (`dev.vpatlas.org-placeholder`)
+with the real dev vhosts. It reloads nginx only if `nginx -t` passes, and
+otherwise puts the placeholder back. To take dev offline again, re-enable the
+placeholder and disable the two dev vhosts.
+
+---
+
+## Original deployment (old host, 2026-04-25)
+
 Deployed: 2026-04-25
 
 ## Deployment Overview

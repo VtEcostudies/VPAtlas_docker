@@ -1,14 +1,30 @@
 #
 # VPAtlas Docker Compose — dev.vpatlas.org
 #
-# Override for remote dev deployment.
+# Override for the remote dev stack, which runs on the SAME host as prod.
 # Usage: docker compose -f docker-compose-vpatlas.yml -f docker-compose-dev.yml up -d
+# (deploy/deploy-dev.sh does this for you.)
 #
-# Port Scheme (same internal, different external to avoid conflicts):
-#   db=6550, api=4010, ui=8090
+# Ports: dev keeps the base file's ports (db=6550, api=4010, ui=8090,
+# ogc=9010) but binds them to 127.0.0.1 only. nginx on the host proxies
+# dev.vpatlas.org → 8090 and api.dev.vpatlas.org → 4010; nothing else needs to
+# reach them from outside. For direct DB access use an SSH tunnel:
+#   ssh -L 6550:127.0.0.1:6550 ubuntu@vpatlas.org
+# Prod (docker-compose-prod.yml) uses 6551/4011/8091/9011 and *_prod names.
+#
+# Secrets come from the dev .env (created by `deploy-dev.sh init`):
+#   API_SECRET     dev's own JWT key, so prod logins don't work on dev
+#   PGFS_PASSWORD  pgfs_reader password
+#   EMAIL_PASSWORD left EMPTY on purpose: dev holds a copy of prod's users,
+#                  and must not email real people. Sends fail with a clear
+#                  "Outbound email is not configured" error instead.
 #
 
 services:
+  db_vp:
+    ports: !override
+      - "127.0.0.1:6550:5432"
+
   api_vp:
     environment:
       # API is proxied through nginx — no port in URL
@@ -16,10 +32,16 @@ services:
       API_HOST: api.dev.vpatlas.org
       API_PORT: 4010
 
-      # UI host (for CORS)
+      # UI host (for CORS / email links)
       UI_PROT: https
       UI_HOST: dev.vpatlas.org
       UI_PORT: 80
+
+      # Dev-only: prod still runs on the default key (see the API_SECRET note
+      # in docker-compose-vpatlas.yml); dev gets its own.
+      API_SECRET: ${API_SECRET:?API_SECRET must be set in the dev .env (deploy-dev.sh init)}
+    ports: !override
+      - "127.0.0.1:4010:4010"
 
   ui_vp:
     environment:
@@ -32,3 +54,9 @@ services:
       UI_PROT: https
       UI_HOST: dev.vpatlas.org
       # UI_PORT stays 8090 from base compose (internal listen port)
+    ports: !override
+      - "127.0.0.1:8090:8090"
+
+  ogc_vp:
+    ports: !override
+      - "127.0.0.1:9010:9000"
