@@ -11,6 +11,11 @@
   public GET routes express-jwt doesn't run and both are undefined.
 */
 
+const jsonwebtoken = require('jsonwebtoken');
+const config = require('../config');
+const userService = require('../users/vpUser.service.pg');
+const { LANDOWNER_KEYS } = require('./scrub');
+
 function caller(req) {
     const u = req.dbUser;
     if (!u || u.id == null) return null;
@@ -20,6 +25,24 @@ function caller(req) {
         email: u.email || null,
         isAdmin: u.userrole === 'admin',
     };
+}
+
+// The caller on a PUBLIC route, where express-jwt doesn't run: the app
+// sends its token on every GET, so if one comes and verifies, look the user
+// up the same way jwt.js does. No token, a bad one, or an unknown user →
+// null (an anonymous caller), never an error: these routes stay public.
+async function optionalCaller(req) {
+    if (req.dbUser) return caller(req);
+    const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '');
+    if (!m || config.disableLogins) return null;
+    try {
+        const p = jsonwebtoken.verify(m[1], config.secret, { algorithms: ['HS256'] });
+        if (!p || !p.sub) return null;
+        req.dbUser = await userService.getById(p.sub);
+        return caller(req);
+    } catch (e) {
+        return null;
+    }
 }
 
 // Sends 401/403 and returns null unless the caller is an admin.
@@ -41,4 +64,43 @@ function sameName(a, b) {
     return !!(a && b && String(a).trim().toLowerCase() === String(b).trim().toLowerCase());
 }
 
-module.exports = { caller, requireAdmin, adminOnly, sameName };
+// The person who submitted or observed a visit. Ids first; usernames for
+// legacy rows written before visits carried user ids.
+function ownsVisit(row, c) {
+    return !!(row && c) && (row.visitUserId === c.id || row.visitObserverUserId === c.id
+        || sameName(row.visitUserName, c.username) || sameName(row.visitObserverUserName, c.username));
+}
+
+// The person who mapped a pool.
+function ownsPool(row, c) {
+    return !!(row && c) && (row.mappedUserId === c.id || sameName(row.mappedByUser, c.username));
+}
+
+const VISIT_LANDOWNER_KEYS = LANDOWNER_KEYS.filter(k => k.startsWith('visit'));
+const MAPPED_LANDOWNER_KEYS = LANDOWNER_KEYS.filter(k => k.startsWith('mapped'));
+
+// Removes landowner fields from one record, and from records nested in it
+// (GET /pools/visit/:id nests {both: {mapped, visit}}), each judged on its
+// own owner fields. A joined visit+pool record is judged per part.
+function scrubLandownerObject(o, c) {
+    if (Array.isArray(o)) { o.forEach(x => scrubLandownerObject(x, c)); return; }
+    if (!ownsVisit(o, c)) VISIT_LANDOWNER_KEYS.forEach(k => { delete o[k]; });
+    if (!ownsPool(o, c)) MAPPED_LANDOWNER_KEYS.forEach(k => { delete o[k]; });
+    for (const v of Object.values(o)) if (v && typeof v === 'object') scrubLandownerObject(v, c);
+}
+
+// Landowner contact details on the public JSON routes. Admins see them all;
+// whoever entered a visit (or mapped a pool) sees that record's; everyone
+// else gets them removed. Accepts a pg result ({rows}), an array, or a
+// single row, and edits the rows in place.
+async function scrubLandownerForCaller(req, items) {
+    const c = await optionalCaller(req);
+    if (c && c.isAdmin) return items;
+    const rows = Array.isArray(items) ? items
+        : (items && Array.isArray(items.rows)) ? items.rows
+        : (items && typeof items === 'object') ? [items] : [];
+    rows.forEach(r => { if (r && typeof r === 'object') scrubLandownerObject(r, c); });
+    return items;
+}
+
+module.exports = { caller, optionalCaller, requireAdmin, adminOnly, sameName, ownsVisit, ownsPool, scrubLandownerForCaller };

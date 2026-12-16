@@ -544,6 +544,53 @@ print('ok' if rows else '')" 2>/dev/null)
         fail "Non-admin test user authentication failed" "permission checks skipped"
     fi
 
+    # --- Landowner contact details on public JSON: admins and the record's own
+    # observer/mapper only. Anonymous and other signed-in users get none.
+    LO_VISIT=$(docker exec db_vp psql -U postgres -d vpatlas -tAc \
+      "SELECT \"visitId\"||'|'||\"visitPoolId\" FROM vpvisit WHERE \"visitLandowner\"::text ~ '[A-Za-z0-9]{3}' ORDER BY \"visitId\" DESC LIMIT 1" 2>/dev/null)
+    LO_POOL=$(docker exec db_vp psql -U postgres -d vpatlas -tAc \
+      "SELECT \"mappedPoolId\" FROM vpmapped WHERE coalesce(\"mappedLandownerName\",'')||coalesce(\"mappedLandownerEmail\",'')||coalesce(\"mappedLandownerPhone\",'') <> '' ORDER BY \"updatedAt\" DESC NULLS LAST LIMIT 1" 2>/dev/null)
+    # landowner_values <token or empty> <path> → count of non-empty landowner fields
+    landowner_values() {
+        curl -s --max-time 120 ${1:+-H "Authorization: Bearer $1"} "$API_URL/$2" 2>/dev/null | python3 -c '
+import sys, json
+keys = {"visitLandowner","mappedLandownerInfo","mappedLandownerName","mappedLandownerAddress","mappedLandownerTown",
+        "mappedLandownerStateAbbrev","mappedLandownerZip5","mappedLandownerPhone","mappedLandownerEmail"}
+n = 0
+def walk(o):
+    global n
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k in keys and v not in (None, "", {}, []): n += 1
+            walk(v)
+    elif isinstance(o, list):
+        for x in o: walk(x)
+try: walk(json.load(sys.stdin))
+except Exception: n = -1
+print(n)'
+    }
+    if [ -n "$LO_VISIT" ]; then
+        LO_VID=${LO_VISIT%%|*}; LO_PID=${LO_VISIT#*|}
+        for ep in "pools/visit/$LO_VID" "pools/visit/pool/$LO_PID" "visit/pool/$LO_PID" "pools/visit?visitPoolId=$LO_PID" \
+                  "pools/poolId/$LO_PID" "pools/visitId/$LO_VID" "pools?mappedPoolId=$LO_PID" "review?reviewVisitId=$LO_VID" \
+                  ${LO_POOL:+"pools/mapped/$LO_POOL"} ${LO_POOL:+"pools/mapped?mappedPoolId=$LO_POOL"}; do
+            n_anon=$(landowner_values "" "$ep"); n_user=$(landowner_values "$PLAIN_TOKEN" "$ep")
+            if [ "$n_anon" = "0" ] && [ "$n_user" = "0" ]; then
+                pass "/$ep: no landowner details for anonymous or other users"
+            else
+                fail "/$ep leaks landowner details (anonymous: $n_anon, other user: $n_user)" "Public JSON routes must pass rows through scrubLandownerForCaller (api_vp/_helpers/authz.js)"
+            fi
+        done
+        n_admin=$(landowner_values "$TOKEN" "pools/visit/$LO_VID")
+        if [ "${n_admin:-0}" -ge 1 ] 2>/dev/null; then
+            pass "Admins still see visit landowner details (/pools/visit/$LO_VID)"
+        else
+            fail "Admin got no landowner details from /pools/visit/$LO_VID" "Admins and the visit's observer must still see them (visit_view, visit edit form)"
+        fi
+    else
+        pass "No visit with landowner details in this DB — landowner scrub checks skipped"
+    fi
+
     # An admin can't delete a pool that still has a visit: 409, nothing removed.
     if [ -n "$CREATED_VISIT_ID" ]; then
         expect_code "$TOKEN" DELETE "pools/mapped/__TEST_POOL_$$" 409

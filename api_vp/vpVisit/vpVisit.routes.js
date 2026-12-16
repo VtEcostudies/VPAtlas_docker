@@ -11,7 +11,7 @@ const multer = require('multer');
 const upFile = multer({ dest: 'vpvisit/uploads/' });
 const upPhoto = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const { scrubEmails, scrubPublicRow } = require('../_helpers/scrub');
-const { caller, adminOnly, sameName } = require('../_helpers/authz');
+const { caller, adminOnly, sameName, ownsVisit, scrubLandownerForCaller } = require('../_helpers/authz');
 const fs = require('fs');
 
 // routes NOTE: routes with names for same method (ie. GET) must be above routes
@@ -123,8 +123,11 @@ function getSummary(req, res, next) {
         .catch(err => next(err));
 }
 
+// Public JSON routes below pass through scrubLandownerForCaller: landowner
+// contact details only for admins and the visit's own submitter/observer.
 function getAll(req, res, next) {
     service.getAll(req.query)
+        .then(items => scrubLandownerForCaller(req, items))
         .then(items => res.json(items))
         .catch(err => next(err));
 }
@@ -132,22 +135,27 @@ function getAll(req, res, next) {
 function getPage(req, res, next) {
     console.log('getPage req.query', req.query);
     service.getPage(req.params.page, req.query)
+        .then(items => scrubLandownerForCaller(req, items))
         .then(items => res.json(items))
         .catch(err => next(err));
 }
 
 function getById(req, res, next) {
     service.getById(req.params.id)
-        .then(item => {
-          item ? res.json({'rowCount': item.rows.length, 'rows': item.rows}) : res.sendStatus(404);
+        .then(async item => {
+          if (!item) return res.sendStatus(404);
+          await scrubLandownerForCaller(req, item);
+          res.json({'rowCount': item.rows.length, 'rows': item.rows});
         })
         .catch(err => next(err));
 }
 
 function getByPoolId(req, res, next) {
     service.getByPoolId(req.params.poolId)
-        .then(item => {
-            item ? res.json({'rowCount': item.rows.length, 'rows': item.rows}) : res.sendStatus(404)
+        .then(async item => {
+            if (!item) return res.sendStatus(404);
+            await scrubLandownerForCaller(req, item);
+            res.json({'rowCount': item.rows.length, 'rows': item.rows});
         })
         .catch(err => next(err));
 }
@@ -298,11 +306,7 @@ function create(req, res, next) {
 
 // Owner of a visit: its uploader or observer, by account id or (for
 // legacy rows imported before user ids were stored) by username.
-function isVisitOwner(row, c) {
-    if (!row || !c) return false;
-    return row.visitUserId === c.id || row.visitObserverUserId === c.id
-        || sameName(row.visitUserName, c.username) || sameName(row.visitObserverUserName, c.username);
-}
+function isVisitOwner(row, c) { return ownsVisit(row, c); }
 
 // POST /pools/visit/:id/photos — the visit's owner, or an admin (who may
 // be editing someone else's visit). Runs before multer reads the files.

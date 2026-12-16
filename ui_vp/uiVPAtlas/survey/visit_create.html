@@ -1310,6 +1310,11 @@
         const poolId = params.get('poolId');
         const localUUID = params.get('local');  // resume a local draft
         const isEdit = !!visitId;
+        // True when the server withheld this visit's landowner details
+        // (only admins and the visit's own observer get them). Saving then
+        // leaves the stored details alone instead of overwriting them with
+        // the blank fields.
+        let landownerWithheld = false;
         let map, marker, poolMarker;
         let poolLocation = null;        // { lat, lng } of mapped pool
         let currentVisitState = null;   // local IndexedDB state
@@ -1566,6 +1571,7 @@
                     let visit = data.rows ? data.rows[0] : data;
                     let v = visit.both ? visit.both.visit : visit;
                     let m = visit.both ? visit.both.mapped : visit;
+                    landownerWithheld = !('visitLandowner' in v);
                     let editPoolId = v.visitPoolId || m.mappedPoolId || '';
                     let editTown = v.townName || m.townName || '';
                     let editCounty = v.countyName || m.countyName || '';
@@ -2293,13 +2299,15 @@
              'visitDisturbRunoff','visitDisturbDitching',
              'visitAmphibianDisease','visitFish'
             ].forEach(f => { let el = document.getElementById(f); if (el) body[f] = el.checked; });
-            // Landowner info as JSONB
-            body.visitLandowner = {
+            // Landowner info as JSONB. Left out of an edit whose landowner
+            // details were withheld and that didn't type any new ones.
+            let lo = {
                 visitLandownerName: document.getElementById('visitLandownerName').value || '',
                 visitLandownerAddress: document.getElementById('visitLandownerAddress').value || '',
                 visitLandownerPhone: document.getElementById('visitLandownerPhone').value || '',
                 visitLandownerEmail: document.getElementById('visitLandownerEmail').value || ''
             };
+            if (!(landownerWithheld && !Object.values(lo).some(x => x.trim()))) body.visitLandowner = lo;
             ['visitLocatePool','visitVernalPool','visitPoolType',
              'visitInletType','visitOutletType','visitMaxDepth',
              'visitWaterLevelObs','visitHydroPeriod',

@@ -2,6 +2,28 @@
 
 Partial day's work; additional changes may land later under a follow-up 2026-12-16 changelog.
 
+## v3.5.395
+
+### Landowner details no longer public in the app's data feeds
+
+- **The gap.** v3.5.393 removed landowner contact details from the public CSV downloads, but the data feeds behind the app's own pages still returned them to anyone who asked, signed in or not. The feeds that leaked:
+  - Visit details, a pool's visit list, and the visit list (`/pools/visit/...`, `/visit/...`): the landowner name, phone, email and address entered on a visit.
+  - The combined pool feeds that Explore loads (`/pools`, `/pools/poolId/...`, `/pools/visitId/...`): the same visit details.
+  - Mapped-pool details (`/pools/mapped/...`): the landowner columns stored on a mapped pool.
+  - The review list (`/review`): the visit details again, about 700 visits' worth with no filter.
+- **The fix.** These feeds now check who is asking. Admins see every landowner detail. The person who submitted or observed a visit sees that visit's landowner details, and whoever mapped a pool sees that pool's. Everyone else, including signed-out visitors, gets the records without them. The app already sent your sign-in with these requests, so nothing changes for the people entitled to see the details: the Landowner card on the visit page and the visit edit form work as before for them. [api_vp/_helpers/authz.js](api_vp/_helpers/authz.js), [api_vp/vpVisit/vpVisit.routes.js](api_vp/vpVisit/vpVisit.routes.js), [api_vp/vpPools/vpPools.routes.js](api_vp/vpPools/vpPools.routes.js), [api_vp/vpMapped/vpMapped.routes.js](api_vp/vpMapped/vpMapped.routes.js), [api_vp/vpReview/vpReview.routes.js](api_vp/vpReview/vpReview.routes.js)
+- **Editing stays safe.** If the visit edit form ever opens a visit without its landowner details, it now leaves the stored details alone when you save, unless you type new ones. That can happen, for example, when the visit was cached while you were signed out. [survey/visit_create.html](ui_vp/uiVPAtlas/survey/visit_create.html)
+- **Already-downloaded copies.** Explore keeps a copy of the pool data on each device. Copies downloaded before this change still hold the landowner details until Explore next refreshes its data, or until **Reset App** on the profile page clears them.
+- **Not covered here.** Several of these feeds still carry *observers'* account email addresses (not landowners'). Some pages use those addresses to recognise your own records, so removing them needs its own change.
+
+### Testing
+
+- [test_stack.sh](test_stack.sh) finds a visit and a mapped pool with landowner details. It checks that each of these feeds returns none of them to a signed-out caller or to another signed-in user, and that an admin still gets them.
+
+### Service worker / build
+
+- `manifest.json` 3.5.394 → 3.5.395 via `node sw-build.js patch`. No `urlsToCache.js` change. **API rebuild required.**
+
 ## v3.5.394
 
 ### Admins — delete pools, visits and surveys; edit anyone's visit
@@ -51,7 +73,7 @@ Partial day's work; additional changes may land later under a follow-up 2026-12-
 - **The gap.** Three public CSV downloads still carried personal information, although January's request to retract landowner details from downloads looked done (K. Tolan, 2026-01-07). The Atlas Visit CSV (`/pools/visit/csv`, also served at `/visit/csv`) included the landowner name, email, phone and address entered on about 700 visits, plus 1,880 email addresses in all. The review CSV (`/review/csv`) carried the same visit landowner details through its join, plus 2,016 emails. The mapped-pool CSV (`/pools/mapped/csv`) had 208 emails and 4 landowner names. The GeoJSON and shapefile downloads were already clean.
 - **The fix.** Every row of those three CSVs now goes through one shared scrub: landowner contact fields (the visit's landowner record and the mapped pool's landowner columns) are dropped, and every email is removed, as the GeoJSON downloads already did. The landowner *permission* flags (`visitLandownerPermission`, `visitUserIsLandowner`, `mappedLandownerPermission`) stay; they hold no contact details. [api_vp/_helpers/scrub.js](api_vp/_helpers/scrub.js), [api_vp/vpVisit/vpVisit.routes.js](api_vp/vpVisit/vpVisit.routes.js), [api_vp/vpMapped/vpMapped.routes.js](api_vp/vpMapped/vpMapped.routes.js), [api_vp/vpReview/vpReview.routes.js](api_vp/vpReview/vpReview.routes.js)
 - **Blank cells, not "null".** These three CSVs now write missing values as empty cells, like the survey CSV, instead of the text `null`.
-- **Still open.** The JSON endpoint behind the pool page's visit list (`/pools/visit/pool/<poolId>`) still returns visit landowner details to anyone. It feeds app pages, so fixing it needs care and will follow separately.
+- **Still open.** The JSON endpoint behind the pool page's visit list (`/pools/visit/pool/<poolId>`) still returns visit landowner details to anyone. It feeds app pages, so fixing it needs care and will follow separately. *(Fixed in v3.5.395, along with the other app data feeds.)*
 
 ### Testing
 

@@ -5,7 +5,7 @@ const convert = require('json-2-csv');
 const service = require('./vpMapped.service');
 const fs = require('fs');
 const { scrubEmails, scrubPublicRow } = require('../_helpers/scrub');
-const { requireAdmin } = require('../_helpers/authz');
+const { requireAdmin, scrubLandownerForCaller } = require('../_helpers/authz');
 
 // routes NOTE: routes with names for same method (ie. GET) must be above routes
 // for things like /:id, or they are missed/skipped.
@@ -58,6 +58,7 @@ function getOverview(req, res, next) {
 
 function getAll(req, res, next) {
     service.getAll(req.query)
+        .then(items => scrubLandownerForCaller(req, items))
         .then(items => res.json(items))
         .catch(err => next(err));
 }
@@ -65,6 +66,7 @@ function getAll(req, res, next) {
 function getPage(req, res, next) {
     console.log('getPage req.query', req.query);
     service.getPage(req.params.page, req.query)
+        .then(items => scrubLandownerForCaller(req, items))
         .then(items => res.json(items))
         .catch(err => next(err));
 }
@@ -72,9 +74,10 @@ function getPage(req, res, next) {
 function getById(req, res, next) {
     service.getById(req.params.id)
         //.then(item => item ? res.json(item) : res.sendStatus(404))
-        .then(item => {
-          console.log('vpMapped.routes::getById |', item.rows[0]);
-          item ? res.json(item) : res.sendStatus(404)
+        .then(async item => {
+          if (!item) return res.sendStatus(404);
+          await scrubLandownerForCaller(req, item);
+          res.json(item);
         })
         .catch(err => next(err));
 }

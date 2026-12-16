@@ -4,7 +4,7 @@ const service = require('./vpReview.service');
 const routes = require('../_helpers/routes');
 const convert = require('json-2-csv');
 const { scrubEmails, scrubPublicRow } = require('../_helpers/scrub');
-const { requireAdmin } = require('../_helpers/authz');
+const { requireAdmin, scrubLandownerForCaller } = require('../_helpers/authz');
 
 // routes NOTE: routes with names for same method (ie. GET) must be above routes
 // for things like /:id, or they are missed/skipped.
@@ -40,6 +40,7 @@ function getCount(req, res, next) {
 
 function getAll(req, res, next) {
     service.getAll(req.query)
+        .then(items => scrubLandownerForCaller(req, items))
         .then(items => res.json(items))
         .catch(err => next(err));
 }
@@ -73,7 +74,11 @@ function getCsv(req, res, next) {
 
 function getById(req, res, next) {
     service.getById(req.params.id)
-        .then(item => item ? res.json(item) : res.sendStatus(404))
+        .then(async item => {
+            if (!item) return res.sendStatus(404);
+            await scrubLandownerForCaller(req, item);
+            res.json(item);
+        })
         .catch(err => next(err));
 }
 
