@@ -461,18 +461,28 @@
             map.on('contextmenu', async (e) => {
                 let lat = e.latlng.lat;
                 let lng = e.latlng.lng;
+                // Admins can also map a pool without a visit.
+                let admin = currentUser && currentUser.userrole === 'admin';
+                let where = `lat=${lat.toFixed(6)}&lng=${lng.toFixed(6)}`;
                 let result = await showModal(
                     'Add New Pool?',
                     `Drop a new pool at this location?<br><br>` +
                     `<strong>Lat:</strong> ${lat.toFixed(6)}<br>` +
-                    `<strong>Lng:</strong> ${lng.toFixed(6)}`,
-                    { buttons: [
+                    `<strong>Lng:</strong> ${lng.toFixed(6)}` +
+                    (admin ? `<br><br><em>Pool only</em> maps the pool without a visit (admin).` : ''),
+                    { buttons: admin ? [
+                        { text: 'Cancel', value: false },
+                        { text: 'Pool only', value: 'pool' },
+                        { text: 'Pool + Visit', value: true, isDefault: true }
+                    ] : [
                         { text: 'Cancel', value: false },
                         { text: 'Add Pool', value: true, isDefault: true }
                     ]}
                 );
-                if (result) {
-                    window.location.href = `/survey/visit_create.html?lat=${lat.toFixed(6)}&lng=${lng.toFixed(6)}`;
+                if (result === 'pool') {
+                    window.location.href = `/explore/pool_create.html?${where}`;
+                } else if (result) {
+                    window.location.href = `/survey/visit_create.html?${where}`;
                 }
             });
 

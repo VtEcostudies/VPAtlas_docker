@@ -180,18 +180,32 @@ function getShapeFile(req, res, next) {
         })
     }
 
-function create(req, res, next) {
-    console.log(`create req.body:`);
-    console.dir(req.body);
-    service.create(req.body)
-        .then((item) => res.json(item))
-        .catch(err => {
+// POST /pools/mapped — admin only: "Add Pool (no visit)" in the app. New
+// pools that come with a visit go through POST /pools/visit/new instead.
+// Without a pool ID the next NEW#### is assigned: 'NEW*' tells the
+// generate_new_pool_id trigger to pick it. The pool is credited to the
+// admin unless the body names someone else.
+async function create(req, res, next) {
+    const c = requireAdmin(req, res, 'add pools');
+    if (!c) return;
+    const autoId = !req.body.mappedPoolId;
+    if (autoId) req.body.mappedPoolId = 'NEW*';
+    if (!req.body.mappedByUser) req.body.mappedByUser = c.username;
+    if (!req.body.mappedObserverUserName) req.body.mappedObserverUserName = req.body.mappedByUser;
+    // The trigger takes max(NEW#)+1, so two admins saving at the same
+    // moment can collide; an assigned ID is simply retried.
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return res.json(await service.create({ ...req.body }));
+        } catch (err) {
             if (err.code == 23505 && err.constraint == 'vpmapped_pkey') {
+                if (autoId && attempt < 3) continue;
                 err.name = 'UniquenessConstraintViolation';
                 err.message = `Pool ID '${req.body.mappedPoolId}' is already taken. Please choose a different Pool ID.`;
             }
-            next(err);
-        });
+            return next(err);
+        }
+    }
 }
 
 // PUT /pools/mapped/:id — admin only (Edit Pool is admin-only in the app).

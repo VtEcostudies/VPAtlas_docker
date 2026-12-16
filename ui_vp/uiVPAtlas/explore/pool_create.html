@@ -34,7 +34,7 @@
                 <div class="row mb-2">
                     <div class="col-6">
                         <label for="mappedPoolId">Pool ID</label>
-                        <input type="text" id="mappedPoolId" style="width:100%" readonly>
+                        <input type="text" id="mappedPoolId" style="width:100%" readonly placeholder="Assigned on save">
                     </div>
                     <div class="col-6">
                         <label for="mappedDateText">Date</label>
@@ -76,11 +76,17 @@
                 <div class="row mb-2">
                     <div class="col-6">
                         <label for="mappedMethod">Mapped Method</label>
+                        <!-- Values are the database's vp_mapped_method enum. -->
                         <select id="mappedMethod" style="width:100%; font-size:16px;">
-                            <option value="">--</option>
-                            <option value="GPS">GPS</option>
-                            <option value="Heads-up Digitizing">Heads-up Digitizing</option>
-                            <option value="Other">Other</option>
+                            <option value="">-- choose --</option>
+                            <option value="Aerial">Aerial imagery</option>
+                            <option value="CIR">CIR imagery</option>
+                            <option value="LiDAR">LiDAR</option>
+                            <option value="LiDAR_NDWI">LiDAR + NDWI</option>
+                            <option value="NDWI">NDWI</option>
+                            <option value="Known">Known pool</option>
+                            <option value="Visit">Visit</option>
+                            <option value="Survey">Survey</option>
                         </select>
                     </div>
                     <div class="col-6">
@@ -107,7 +113,7 @@
         <!-- Right: Map -->
         <div class="col-lg-6 col-12" style="height:85vh; position:relative;">
             <div id="map" style="height:100%; width:100%; border-radius:var(--border-radius);"></div>
-            <div id="btn_center" class="pf-zoom-btn" title="Zoom to pool" style="display:none; position:absolute; top:10px; left:10px; z-index:1000;">
+            <div id="btn_center" class="pf-zoom-btn" title="Zoom to pool" style="display:none; position:absolute; top:84px; left:10px; z-index:1000;">
                 <i class="fa fa-crosshairs"></i><i class="fa fa-tint" aria-hidden="true"></i>
             </div>
         </div>
@@ -121,17 +127,23 @@
     <script src="/js/config.js"></script>
 
     <script type="module">
-        import { fetchMappedPoolById, createMappedPool, updateMappedPool } from '/js/api.js';
+        import { fetchMappedPoolById, fetchMappedPoolGeoJson, createMappedPool, updateMappedPool } from '/js/api.js';
+        import { isOnline } from '/js/net_status.js';
         import { getPoolById } from '/js/pool_data_cache.js';
         import { requireAuth, getUser } from '/js/auth.js';
         import { setupProfileIcon } from '/js/profile_icon.js';
-        import { createBaseLayers, loadBoundaryOverlays, addBoundaryOverlays } from '/js/map_common.js';
+        import { createBaseLayers, loadBoundaryOverlays, addBoundaryOverlays, getPoolColor } from '/js/map_common.js';
         setupProfileIcon();
 
         const params = new URLSearchParams(window.location.search);
         const poolId = params.get('poolId');
         const isEdit = !!poolId;
         let map, marker;
+        let existingPools = [];   // [{ id, status, latlng }] for the too-close check
+        let dotRenderer = null;   // canvas: ~15,000 dots stay responsive
+
+        // A new pool this close to an existing one is probably the same pool.
+        const NEAR_METERS = 50;
 
         document.addEventListener('DOMContentLoaded', async () => {
             if (!(await requireAuth())) return;
@@ -144,6 +156,9 @@
             if (!isEdit) {
                 document.getElementById('mappedObserverUserName').value = user.handle || user.username || user.email || '';
                 document.getElementById('mappedDateText').value = new Date().toLocaleDateString('sv-SE');
+                document.getElementById('page_title').textContent = 'Add a Pool (no visit)';
+                document.title = 'VPAtlas - Add a Pool';
+                document.getElementById('btn_save').textContent = 'Add Pool';
             }
 
             // Init map — full basemap + boundary overlay layer control,
@@ -159,10 +174,31 @@
                 addBoundaryOverlays(map, layerControl, boundaries, 'none');
             });
 
+            // Existing pools as small dots, so a new one isn't placed on top
+            // of one that's already mapped. Needs the network; offline the
+            // map just shows basemaps (saving needs the network anyway).
+            loadExistingPools();
+
             // Click map to set location
             map.on('click', function(e) {
                 setLocation(e.latlng.lat, e.latlng.lng);
             });
+
+            // Create mode can start from a point (?lat=&lng=, e.g. a
+            // long-press in Pool Finder) or from the Explore map's view
+            // (?center=lat,lng&zoom=z) without placing anything.
+            if (!isEdit) {
+                let lat = parseFloat(params.get('lat')), lng = parseFloat(params.get('lng'));
+                let center = (params.get('center') || '').split(',').map(Number);
+                // Only a view over VT/NH is used: Explore's map can be
+                // zoomed far out (or not laid out yet) when the menu is used.
+                let inRegion = c => c.length === 2 && c.every(isFinite)
+                    && c[0] > 42 && c[0] < 46 && c[1] > -74 && c[1] < -70.5;
+                if (isFinite(lat) && isFinite(lng)) setLocation(lat, lng);
+                else if (inRegion(center)) {
+                    map.setView(center, Math.min(Math.max(parseInt(params.get('zoom'), 10) || 14, 8), 18));
+                }
+            }
 
             // Load existing pool if editing
             if (isEdit) {
@@ -190,15 +226,35 @@
             // Save
             document.getElementById('btn_save').addEventListener('click', async () => {
                 let body = getFormData();
+                if (!isEdit) {
+                    let missing = [];
+                    if (!body.mappedLatitude || !body.mappedLongitude) missing.push('a location (click the map)');
+                    if (!body.mappedMethod) missing.push('a Mapped Method');
+                    if (!body.mappedDateText) missing.push('a date');
+                    if (missing.length) { showMsg('Please choose ' + missing.join(', ') + '.', 'error'); return; }
+                    let near = nearestPool(Number(body.mappedLatitude), Number(body.mappedLongitude));
+                    if (near && near.meters <= NEAR_METERS && !confirm(
+                        `Pool ${near.id} (${near.status}) is only ${Math.round(near.meters)} m from this spot. `
+                        + `It may be the same pool.\n\nAdd a new pool anyway?`)) return;
+                }
+                // Offline contract: saving needs the server. Say so; don't try.
+                if (!(await isOnline())) {
+                    showMsg("You're offline. Saving a pool needs a network connection; nothing was saved.", 'error');
+                    return;
+                }
                 showMsg('Saving...', 'info');
                 try {
+                    let newId = poolId;
                     if (isEdit) {
                         await updateMappedPool(poolId, body);
                     } else {
-                        await createMappedPool(body);
+                        let res = await createMappedPool(body);
+                        let rows = (res && res.rows) || [];
+                        newId = rows[0] && rows[0].mappedPoolId;
                     }
-                    showMsg('Saved!', 'success');
-                    setTimeout(() => window.location.href = isEdit ? `pool_view.html?poolId=${poolId}` : '/explore/', 1000);
+                    showMsg(isEdit ? 'Saved!' : `Added pool ${newId}.`, 'success');
+                    setTimeout(() => window.location.href = newId
+                        ? `pool_view.html?poolId=${encodeURIComponent(newId)}` : '/explore/', 1000);
                 } catch(err) {
                     showMsg('Save failed: ' + (err.message || JSON.stringify(err)), 'error');
                 }
@@ -206,6 +262,7 @@
         });
 
         function setLocation(lat, lng) {
+            clearError();
             document.getElementById('mappedLatitude').value = lat.toFixed(6);
             document.getElementById('mappedLongitude').value = lng.toFixed(6);
             if (marker) map.removeLayer(marker);
@@ -222,12 +279,58 @@
             }
         }
 
+        async function loadExistingPools() {
+            if (!(await isOnline())) return;
+            try {
+                let data = await fetchMappedPoolGeoJson();
+                if (!data || !data.features) return;
+                dotRenderer = dotRenderer || L.canvas({ padding: 0.5 });
+                L.geoJSON(data, {
+                    pointToLayer: (feature, latlng) => {
+                        let p = feature.properties || {};
+                        if (p.mappedPoolId !== poolId) {
+                            existingPools.push({ id: p.mappedPoolId, status: p.mappedPoolStatus || '', latlng });
+                        }
+                        return L.circleMarker(latlng, {
+                            renderer: dotRenderer,
+                            radius: 4, fillColor: getPoolColor(p.mappedPoolStatus || 'Potential'),
+                            color: '#333', weight: 0.5, fillOpacity: 0.6
+                        });
+                    },
+                    onEachFeature: (feature, layer) => {
+                        let p = feature.properties || {};
+                        layer.bindTooltip(`${p.mappedPoolId || ''} — ${p.mappedPoolStatus || ''}${p.townName ? ', ' + p.townName : ''}`,
+                            { sticky: true, direction: 'top', offset: [0, -6], opacity: 0.9 });
+                        // Clicking a dot places the pin there, as a click on the map would.
+                        layer.on('click', e => setLocation(e.latlng.lat, e.latlng.lng));
+                    }
+                }).addTo(map);
+            } catch (err) {
+                console.warn('pool_create: could not load existing pools', err);
+            }
+        }
+
+        function nearestPool(lat, lng) {
+            let best = null;
+            for (let p of existingPools) {
+                let m = map.distance([lat, lng], p.latlng);
+                if (!best || m < best.meters) best = { ...p, meters: m };
+            }
+            return best;
+        }
+
         function populateForm(pool) {
             if (!pool) return;
             ['mappedPoolId','mappedDateText','mappedObserverUserName','mappedLatitude','mappedLongitude',
              'mappedLocationUncertainty','mappedMethod','mappedPoolStatus','mappedComments'].forEach(field => {
                 let el = document.getElementById(field);
-                if (el && pool[field] !== undefined && pool[field] !== null) el.value = pool[field];
+                if (!el || pool[field] === undefined || pool[field] === null) return;
+                // Older records hold values the dropdowns don't list (e.g.
+                // uncertainty "Certain"): add them so they show, not "--".
+                if (el.tagName === 'SELECT' && pool[field] !== '' && ![...el.options].some(o => o.value === String(pool[field]))) {
+                    el.add(new Option(String(pool[field]), String(pool[field])));
+                }
+                el.value = field === 'mappedDateText' ? String(pool[field]).slice(0, 10) : pool[field];
             });
             if (pool.townName || pool.mappedTownName)
                 document.getElementById('townName').value = pool.townName || pool.mappedTownName;
@@ -245,6 +348,13 @@
             });
             return body;
         }
+
+        // A "please choose…" message goes as soon as the user acts on it.
+        function clearError() {
+            let el = document.getElementById('message');
+            if (el.classList.contains('error')) { el.textContent = ''; el.className = 'auth-message'; }
+        }
+        document.getElementById('pool_form').addEventListener('change', clearError);
 
         function showMsg(text, type) {
             let el = document.getElementById('message');

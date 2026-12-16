@@ -87,13 +87,18 @@ export async function showScopeSummary(poolRows) {
 
     html += `<p style="margin-top:10px; font-size:13px; color:var(--text-muted);">Select a pool from the list or map for details.</p>`;
 
-    // "+ New Pool" button for logged-in users
+    // "+ New Pool" button for logged-in users (a new pool with its first
+    // visit). Admins also get "Pool only", which maps a pool with no visit.
     let user = await getUser();
     if (user) {
-        html += `<div style="margin-top:12px; padding-top:10px; border-top:1px solid #eee;">
-            <a href="/survey/visit_create.html" class="summary-link" style="font-size:14px; padding:6px 14px;">
-                <i class="fa fa-plus" style="margin-right:4px;"></i> New Pool
+        let admin = user.userrole === 'admin';
+        html += `<div style="margin-top:12px; padding-top:10px; border-top:1px solid #eee; display:flex; flex-wrap:wrap; gap:8px;">
+            <a href="/survey/visit_create.html" class="summary-link" style="font-size:14px; padding:6px 14px;"${admin ? ' title="A new pool with its first visit"' : ''}>
+                <i class="fa fa-plus" style="margin-right:4px;"></i> New Pool${admin ? ' + Visit' : ''}
             </a>
+            ${admin ? `<a href="/explore/pool_create.html" class="summary-link" style="font-size:14px; padding:6px 14px;" title="Map a pool without a visit (admin)">
+                <i class="fa fa-map-pin" style="margin-right:4px;"></i> Pool only
+            </a>` : ''}
         </div>`;
     }
 

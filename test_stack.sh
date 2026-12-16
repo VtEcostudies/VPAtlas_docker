@@ -534,6 +534,7 @@ print('ok' if rows else '')" 2>/dev/null)
             expect_code "$PLAIN_TOKEN" DELETE "pools/visit/$CREATED_VISIT_ID"        403
             expect_code "$PLAIN_TOKEN" POST   "pools/visit/$CREATED_VISIT_ID/photos" 403
         fi
+        expect_code "$PLAIN_TOKEN" POST   "pools/mapped"                403 '{"mappedLatitude":44.2,"mappedLongitude":-72.5,"mappedMethod":"Aerial"}'
         expect_code "$PLAIN_TOKEN" PUT    "pools/mapped/__TEST_POOL_$$" 403 '{"mappedComments":"x"}'
         expect_code "$PLAIN_TOKEN" DELETE "pools/mapped/__TEST_POOL_$$" 403
         expect_code "$PLAIN_TOKEN" DELETE "survey/0"                    403
@@ -589,6 +590,24 @@ print(n)'
         fi
     else
         pass "No visit with landowner details in this DB — landowner scrub checks skipped"
+    fi
+
+    # Admin "Add Pool (no visit)": no ID given → the next NEW#### is assigned,
+    # credited to the admin. Removed again straight away.
+    AUTO_RESP=$(curl -s --max-time 10 -X POST -H "Content-Type: application/json" -H "$AUTH_HEADER" \
+      -d '{"mappedLatitude":44.31,"mappedLongitude":-72.61,"mappedMethod":"Aerial","mappedDateText":"2026-01-01","mappedPoolStatus":"Potential"}' \
+      "$API_URL/pools/mapped" 2>/dev/null)
+    AUTO_POOL=$(echo "$AUTO_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print((d.get('rows') or [{}])[0].get('mappedPoolId',''))" 2>/dev/null)
+    if [[ "$AUTO_POOL" =~ ^NEW[0-9]+$ ]]; then
+        AUTO_BY=$(docker exec db_vp psql -U postgres -d vpatlas -tAc "SELECT \"mappedByUser\" FROM vpmapped WHERE \"mappedPoolId\"='$AUTO_POOL'" 2>/dev/null)
+        if [ "$AUTO_BY" = "$TEST_USER" ]; then
+            pass "POST /pools/mapped without an ID assigns $AUTO_POOL, credited to the admin"
+        else
+            fail "POST /pools/mapped assigned $AUTO_POOL but mappedByUser is '$AUTO_BY'" "Expected $TEST_USER"
+        fi
+        curl -s -X DELETE -H "$AUTH_HEADER" "$API_URL/pools/mapped/$AUTO_POOL" >/dev/null 2>&1
+    else
+        fail "POST /pools/mapped without an ID failed" "$AUTO_RESP"
     fi
 
     # An admin can't delete a pool that still has a visit: 409, nothing removed.

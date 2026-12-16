@@ -2,6 +2,30 @@
 
 Partial day's work; additional changes may land later under a follow-up 2026-12-16 changelog.
 
+## v3.5.396
+
+### Admins — add a pool without a visit
+
+- **The request.** "Add ability to add pools without a visit" (K. Tolan, 2026-09-24). Until now the only way to add a pool was to submit a visit to it.
+- **Where.** Three ways in, all admin-only:
+  - The Explore menu (☰) has **Add Pool (no visit)…**. The form's map opens on the area Explore was showing.
+  - With no pool selected, the Explore side pane has **Pool only** beside the new-pool button. For admins, that button now reads **New Pool + Visit** to tell the two apart.
+  - In Pool Finder, a long-press on the map offers admins **Pool only** as well as **Pool + Visit**, and the form opens with the pin already placed.
+
+  [explore/index.html](ui_vp/uiVPAtlas/explore/index.html), [explore/js/pool_summary.js](ui_vp/uiVPAtlas/explore/js/pool_summary.js), [survey/find_pool.html](ui_vp/uiVPAtlas/survey/find_pool.html)
+- **The form.** Click the map to place the pool, choose how it was found (Mapped Method), and save. The pool gets the next `NEW####` ID, is credited to you, and you land on its page. Existing pools show as small dots, and clicking one places the pin there. If the spot is within 50 m of an existing pool, you're asked to confirm, since it's probably the same pool. Saving needs a connection; offline, the form says so and saves nothing. [explore/pool_create.html](ui_vp/uiVPAtlas/explore/pool_create.html)
+- **Why it didn't work before.** The form behind the admin's Edit Pool button had an "add" mode that nothing linked to, and it couldn't have worked: it sent no pool ID, and its Mapped Method choices (GPS, Heads-up Digitizing, Other) aren't values the database accepts. The choices now match the database: Aerial imagery, CIR imagery, LiDAR, LiDAR + NDWI, NDWI, Known pool, Visit, Survey.
+- **Edit Pool shows the method.** Because of that mismatch, **Edit Pool** showed "--" for Mapped Method on almost every pool. It now shows the pool's actual method. Older values the dropdowns don't list (e.g. uncertainty "Certain") are shown instead of blanked. The map's zoom-to-pin button no longer covers its **+** zoom button.
+- **Server.** Adding a pool directly (`POST /pools/mapped`) is now admin-only. Before, any signed-in user could. With no pool ID it assigns the next `NEW####`, and if two admins save at the same instant it tries the next number. New pools added with a visit are unchanged. [api_vp/vpMapped/vpMapped.routes.js](api_vp/vpMapped/vpMapped.routes.js)
+
+### Testing
+
+- [test_stack.sh](test_stack.sh): a non-admin adding a pool is refused (403). An admin adding one without an ID gets a `NEW####` pool credited to them, which the test then deletes.
+
+### Service worker / build
+
+- `manifest.json` 3.5.395 → 3.5.396 via `node sw-build.js patch`. No `urlsToCache.js` change (`/explore/pool_create.html` was already precached). **API rebuild required.**
+
 ## v3.5.395
 
 ### Landowner details no longer public in the app's data feeds
