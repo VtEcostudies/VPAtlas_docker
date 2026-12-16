@@ -134,15 +134,15 @@
     <!-- Main app entry point -->
     <script type="module">
         import { initPoolList, loadPools, refreshPools, renderFilteredRows, clearFocus, getFocusedPoolId, setFocusedPoolId, getPinnedPoolId } from './js/pool_list.js';
-        import { initMap, plotPoolRows, zoomToPool, zoomToState, zoomToFilteredPools, getMap, getMapFilters, setStatusVisible, setLevelVisible, wireGpsButton, wireBothButton, zoomToBoth, setPoolHalo, clearPoolHalo } from './js/map.js';
-        import { initFilterBar } from './js/filter_bar.js';
+        import { initMap, plotPoolRows, isPoolOnMap, zoomToPool, zoomToState, zoomToFilteredPools, getMap, getMapFilters, setStatusVisible, setLevelVisible, wireGpsButton, wireBothButton, zoomToBoth, setPoolHalo, clearPoolHalo } from './js/map.js';
+        import { initFilterBar, setUserFilter } from './js/filter_bar.js';
         import { initSummary, showPoolSummary, showScopeSummary } from './js/pool_summary.js';
-        import { showWait, hideWait } from './js/utils.js';
-        import { loadFromUrl, loadFromStorage, setPopState, filters, buildSearchTerm, filterRowsByDataType, putUserState } from './js/url_state.js';
+        import { showWait, hideWait, escapeHtml } from './js/utils.js';
+        import { loadFromUrl, loadFromStorage, setPopState, filters, buildSearchTerm, filterRowsByDataType, putUserState, setUserFilterEnabled, activeUserFilter, filterRowsByUserName, poolUserNames } from './js/url_state.js';
         import { getPoolColor } from '/js/map_common.js';
         import { getUser, logout } from '/js/auth.js';
         import { showModal } from './js/modal.js';
-        import { openDownloadDialog } from './js/download_dialog.js';
+        import { openDownloadDialog, openMyDataDialog } from './js/download_dialog.js';
         import { setupProfileIcon } from '/js/profile_icon.js';
         import { getLocalVisitCount } from '/survey/js/visit_queue_ui.js';
         import { getLocal, setLocal } from '/js/storage.js';
@@ -175,6 +175,9 @@
             // Initialize components
             let user = await getUser();
             currentUser = user;
+            // Admin-only "Filter by user": enable before the filter bar
+            // renders its tokens and before the first refreshUI.
+            setUserFilterEnabled(user && user.userrole === 'admin');
             let currentUsername = user ? (user.handle || user.username || user.email) : null;
             // Wrap the halo callbacks so a pin change also refreshes the
             // hamburger menu (Find Pool <id> shortcut at the top).
@@ -189,7 +192,7 @@
             initPoolList('list_table', 'list_table_title', onPoolSelect, currentUsername, zoomToFilteredPools, onPoolDeselect, onPinSelect, onPinDeselect);
             initSummary('pool_summary', 'summary_title');
             await initMap({ isAdmin: user && user.userrole === 'admin' });
-            initFilterBar(onFilterChange);
+            initFilterBar(onFilterChange, { onPoolZoom, findPoolId });
 
             // Setup profile icon + app menu
             setupProfileIcon('profile_container');
@@ -323,6 +326,24 @@
             switchToInfoIfMobile();
         }
 
+        // "Zoom only" pool search (filter_bar.js): select the pool and zoom
+        // to it without filtering. Stays on the map tab on mobile — the
+        // point is to see the pools around it. False when it isn't drawn.
+        function onPoolZoom(poolId) {
+            if (!isPoolOnMap(poolId)) return false;
+            showPoolSummary(poolId, onPoolDeselect);
+            setFocusedPoolId(poolId);
+            zoomToPool(poolId);
+            return true;
+        }
+
+        function findPoolId(text) {
+            let t = String(text || '').trim().toLowerCase();
+            if (!t) return null;
+            let row = masterRows.find(r => (r.poolId || r.mappedPoolId || '').toLowerCase() === t);
+            return row ? (row.poolId || row.mappedPoolId) : null;
+        }
+
         function onPoolDeselect() {
             clearFocus();
             let poolRows = applyClientFilters(masterRows);
@@ -416,12 +437,16 @@
                 // setPoolHalo internally clears its own previous instance.
                 let pinned = getPinnedPoolId();
                 if (pinned) setPoolHalo(pinned); else clearPoolHalo();
+                if (opts.afterRender) opts.afterRender();
             });
         }
 
         // Called when top-bar filters change — filter cached data, no DB reload
         function onFilterChange(updatedFilters, opts) {
             refreshUI(opts);
+            // Keep the menu's "Filter by User (name)…" label in step when
+            // the user chip's × (or Clear All) removes the filter.
+            if (activeUserFilter() !== _menuUserFilter) setupAppMenu(currentUser);
         }
 
         // Called if background freshness check finds stale data and re-fetches
@@ -512,6 +537,9 @@
                     return haversineMeters(oLat, oLng, lat, lng) <= radiusM;
                 });
             }
+
+            // Admin "Filter by user" — no-op unless enabled + set
+            filtered = filterRowsByUserName(filtered);
 
             // Data type (Mine, Review)
             filtered = filterRowsByDataType(filtered, currentUser);
@@ -831,11 +859,113 @@
             });
         }
 
+        // Admin "Filter by user" picker. Lists every username linked to a
+        // pool in the loaded data (mapper, visit submitter/observer, survey
+        // user) with its pool count; type to narrow, tap one to apply.
+        // Resolves to the chosen name, '' to clear, or null on cancel.
+        function promptUserFilter(current) {
+            return new Promise((resolve) => {
+                // name (lowercased) → { name, count } — first spelling seen wins
+                let byKey = new Map();
+                masterRows.forEach(r => {
+                    let seen = new Set();
+                    poolUserNames(r).forEach(n => {
+                        let k = String(n).trim().toLowerCase();
+                        if (!k || seen.has(k)) return;
+                        seen.add(k);
+                        let e = byKey.get(k) || { name: String(n).trim(), count: 0 };
+                        e.count++;
+                        byKey.set(k, e);
+                    });
+                });
+                let users = [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+
+                let overlay = document.createElement('div');
+                overlay.className = 'vp-modal';
+                overlay.innerHTML = `
+                    <div class="vp-modal-content">
+                        <h2 class="vp-modal-header">Filter by User</h2>
+                        <div class="vp-modal-message">
+                            <div style="font-size:13px; color:var(--text-secondary); margin-bottom:8px;">
+                                Show only pools this user mapped, visited (as submitter or observer), or monitored.
+                            </div>
+                            <input id="uf_name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+                                placeholder="Username…" value="${escapeHtml(current || '')}"
+                                style="width:100%; padding:8px; font-size:16px; border:1px solid var(--primary-color); border-radius:6px;">
+                            <div id="uf_list" style="margin-top:6px; max-height:40vh; overflow-y:auto; border:1px solid #eee; border-radius:6px;"></div>
+                            <div id="uf_err" style="color:var(--danger-color); font-size:13px; margin-top:8px; min-height:18px;"></div>
+                        </div>
+                        <div class="vp-modal-buttons">
+                            <button id="uf_cancel">Cancel</button>
+                            ${current ? '<button id="uf_clear">Clear Filter</button>' : ''}
+                            <button id="uf_ok" class="default-button">Apply</button>
+                        </div>
+                    </div>
+                `;
+                document.body.appendChild(overlay);
+                let input = overlay.querySelector('#uf_name');
+                let list = overlay.querySelector('#uf_list');
+                let errEl = overlay.querySelector('#uf_err');
+                let matches = users;
+                const MAX_SHOWN = 100;
+
+                function close(result) { overlay.remove(); resolve(result); }
+
+                function renderList() {
+                    let t = input.value.trim().toLowerCase();
+                    matches = t ? users.filter(u => u.name.toLowerCase().includes(t)) : users;
+                    if (!matches.length) {
+                        list.innerHTML = `<div style="padding:8px; color:var(--text-muted); font-size:14px;">No users match.</div>`;
+                        return;
+                    }
+                    let html = matches.slice(0, MAX_SHOWN).map((u, i) =>
+                        `<div class="uf-item" data-i="${i}" style="padding:8px 10px; min-height:40px; display:flex; justify-content:space-between; align-items:center; gap:8px; cursor:pointer; border-bottom:1px solid #f2f2f2; font-size:15px;">
+                            <span style="overflow-wrap:anywhere;">${escapeHtml(u.name)}</span>
+                            <span style="flex-shrink:0; color:var(--text-muted); font-size:13px;">${u.count.toLocaleString()} pool${u.count === 1 ? '' : 's'}</span>
+                        </div>`).join('');
+                    if (matches.length > MAX_SHOWN) {
+                        html += `<div style="padding:8px; color:var(--text-muted); font-size:13px;">${(matches.length - MAX_SHOWN).toLocaleString()} more — keep typing to narrow.</div>`;
+                    }
+                    list.innerHTML = html;
+                }
+
+                list.addEventListener('click', (e) => {
+                    let item = e.target.closest('.uf-item');
+                    if (item) close(matches[Number(item.dataset.i)].name);
+                });
+
+                function submit() {
+                    let t = input.value.trim().toLowerCase();
+                    if (!t) { errEl.textContent = 'Type a username or pick one from the list.'; return; }
+                    let exact = users.find(u => u.name.toLowerCase() === t);
+                    if (exact) return close(exact.name);
+                    if (matches.length === 1) return close(matches[0].name);
+                    errEl.textContent = matches.length ? 'Several users match — pick one from the list.' : 'No pools are linked to that user.';
+                }
+
+                input.addEventListener('input', () => { errEl.textContent = ''; renderList(); });
+                input.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); submit(); }
+                    else if (e.key === 'Escape') { close(null); }
+                });
+                overlay.querySelector('#uf_ok').addEventListener('click', submit);
+                overlay.querySelector('#uf_cancel').addEventListener('click', () => close(null));
+                let clearBtn = overlay.querySelector('#uf_clear');
+                if (clearBtn) clearBtn.addEventListener('click', () => close(''));
+                overlay.addEventListener('click', (e) => { if (e.target === overlay) close(null); });
+
+                renderList();
+                setTimeout(() => { input.focus(); input.select(); }, 0);
+            });
+        }
+
         let _appMenuListenersWired = false;
+        let _menuUserFilter = '';   // user filter the menu label was last built with
         async function setupAppMenu(user) {
             let btn = document.getElementById('app_menu_btn');
             let panel = document.getElementById('app_menu_panel');
             if (!btn || !panel) return;
+            _menuUserFilter = activeUserFilter();
 
             let items = [];
             // Find Pool <id> shortcut — appears at the top of the menu when a
@@ -854,6 +984,17 @@
                 let counts = await getLocalVisitCount();
                 let badge = counts.total ? ` (${counts.total})` : '';
                 items.push({ label: `My Visits and Tracks${badge}`, href: '/explore/visit_list.html', icon: 'fa-inbox' });
+                items.push({ label: 'Download My Data…', icon: 'fa-file-zipper', action: async () => {
+                    // Offline contract: the download needs the network. Say so
+                    // calmly instead of opening a dialog that can only fail.
+                    if (!(await isOnline())) {
+                        if (typeof showToast === 'function') {
+                            showToast("You're offline — downloading your data needs a network connection.", 'warning');
+                        }
+                        return;
+                    }
+                    openMyDataDialog(user);
+                }});
                 items.push({ divider: true });
             }
             items.push({ label: 'Refresh Pool Data', icon: 'fa-rotate', action: async () => {
@@ -884,6 +1025,15 @@
                     m.setView([result.lat, result.lng], z);
                 }, 150);
             }});
+            if (user && user.userrole === 'admin') {
+                let active = activeUserFilter();
+                items.push({ label: active ? `Filter by User (${escapeHtml(active)})…` : 'Filter by User…', icon: 'fa-user', action: async () => {
+                    let result = await promptUserFilter(activeUserFilter());
+                    if (result === null) return;               // cancelled
+                    setUserFilter(result);                     // '' clears; menu label refreshes via onFilterChange
+                    if (result && mobileQuery.matches) switchTab('map');
+                }});
+            }
             items.push({ divider: true });
             items.push(
                 { label: 'Documentation', href: '/docs/', icon: 'fa-clipboard-list' },

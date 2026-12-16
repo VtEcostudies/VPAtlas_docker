@@ -1,0 +1,85 @@
+# Changelog — Snapshot 2026-12-16 (partial)
+
+Partial day's work; additional changes may land later under a follow-up 2026-12-16 changelog.
+
+## v3.5.394
+
+### Admins — delete pools, visits and surveys; edit anyone's visit
+
+- **The request.** "Admin needs the ability to delete pools/visits/surveys, and edit visits" (K. Tolan, project priorities 2025–27).
+- **Delete buttons you can see.** Delete already sat in the ⋮ menu on the visit page, but that menu only appears on phones, so on a desktop browser there was no way to delete anything. The visit, pool and survey pages now show a red **Delete** button in the header on desktop, and the same item in the ⋮ menu on phones. The survey page didn't have an actions bar or ⋮ menu at all; it has both now. [explore/visit_view.html](ui_vp/uiVPAtlas/explore/visit_view.html), [explore/pool_view.html](ui_vp/uiVPAtlas/explore/pool_view.html), [explore/survey_view.html](ui_vp/uiVPAtlas/explore/survey_view.html)
+- **Visits.** Admins can delete any visit, including reviewed ones. Before, deleting a reviewed visit failed, because its review still pointed at it. Now the visit's reviews are deleted with it, all at once, and the confirmation says so first. Owners can still delete their own visits until they're reviewed. After the delete, an admin removing someone else's visit lands on the pool page; owners go back to their visit list. [api_vp/vpVisit/vpVisit.service.js](api_vp/vpVisit/vpVisit.service.js)
+- **Pools.** Only admins can delete a pool, and only an empty one. If a pool still has visits, surveys or reviews, the server refuses and says how many of each, so nothing is lost by mistake. For a pool that turns out to be a duplicate or not a pool, setting its status to Duplicate or Eliminated is still usually better than deleting it. [api_vp/vpMapped/vpMapped.routes.js](api_vp/vpMapped/vpMapped.routes.js)
+- **Surveys.** Admins can delete a monitoring survey; its observer counts, macroinvertebrate rows, years and photos go with it. Only the person who submitted a survey can edit it, as before. [api_vp/vpSurvey/vpSurvey.service.js](api_vp/vpSurvey/vpSurvey.service.js)
+- **Editing a visit as an admin.** **Edit Visit** now appears on every visit page for admins, labelled *Edit Visit (admin)* in the phone menu. The visit stays credited to the person who submitted and observed it. Before, saving would have handed it to whoever saved it. [api_vp/vpVisit/vpVisit.routes.js](api_vp/vpVisit/vpVisit.routes.js), [survey/visit_create.html](ui_vp/uiVPAtlas/survey/visit_create.html)
+- **One way to delete.** All three pages use the same confirm-and-delete step. Offline, it says nothing was deleted and doesn't try. If the server refuses, it shows the server's reason. [js/record_delete.js](ui_vp/uiVPAtlas/js/record_delete.js)
+
+### Server — permission checks on every change
+
+- **The gap.** While building this, it turned out the server let *any* signed-in user change records that weren't theirs, whatever the app showed them. They could edit or delete any pool, edit or delete any survey, edit any visit, add, edit or delete reviews, add photos to any visit, run the Survey123 imports, and bulk-upload visits or surveys. The app only hid the buttons.
+- **The fix.** The server now checks who is asking on every change:
+  - Pools: admins edit and delete.
+  - Visits: the owner or an admin edits or adds photos. Deleting is as described above.
+  - Surveys: the submitter edits; admins delete.
+  - Reviews: admins only.
+  - Survey123 imports and bulk uploads: admins only.
+  - Everyone else gets a plain "Only admins can…" or "You can only…" message.
+  - Roles come from the user database on each request, so a demoted admin loses access right away.
+  [api_vp/_helpers/authz.js](api_vp/_helpers/authz.js), [api_vp/vpSurvey/vpSurvey.authz.js](api_vp/vpSurvey/vpSurvey.authz.js), [api_vp/vpReview/vpReview.routes.js](api_vp/vpReview/vpReview.routes.js), [api_vp/vpSurvey/vpSurvey.routes.js](api_vp/vpSurvey/vpSurvey.routes.js), [api_vp/vpSurvey/vpSurvey.field.routes.js](api_vp/vpSurvey/vpSurvey.field.routes.js)
+- **Saving one field.** Saving an edit that changed exactly one field through the server (rather than the full form) failed with a database error. It works now. [api_vp/vpVisit/vpVisit.service.js](api_vp/vpVisit/vpVisit.service.js), [api_vp/vpMapped/vpMapped.service.js](api_vp/vpMapped/vpMapped.service.js), [api_vp/vpSurvey/vpSurvey.service.js](api_vp/vpSurvey/vpSurvey.service.js), [api_vp/vpReview/vpReview.service.js](api_vp/vpReview/vpReview.service.js)
+
+### Testing
+
+- [test_stack.sh](test_stack.sh) signs in a second, non-admin test user. It checks that this user is refused (403) when editing or deleting the admin test user's visit and pool, adding photos to that visit, deleting a survey, adding a review, running a Survey123 import, and bulk-uploading. It also checks that an admin can't delete a pool that still has a visit (409).
+
+### Service worker / build
+
+- `manifest.json` 3.5.393 → 3.5.394 via `node sw-build.js patch`. `urlsToCache.js`: added `/js/record_delete.js`. **API rebuild required.**
+
+## v3.5.393
+
+### Explore — Download My Data
+
+- **The request.** "Add option under hamburger menu for users to download their own data. Requested by private ecologists to ensure they're willing to use VPAtlas as a data repo for their own work" (K. Tolan, 2026-09-24).
+- **The change.** Every signed-in user now has **Download My Data…** in the Explore menu (☰), under My Visits and Tracks. It shows how many of your records VPAtlas holds, then downloads them as one ZIP file: `pools_mapped.csv` (pools you mapped), `atlas_visits.csv` (Atlas Visits you submitted), `monitoring_surveys.csv` (Monitoring Surveys you submitted or were an observer on), `photos.csv` (links to the photos on those), and a `README.txt` explaining them. Files you have no records for are left out. [explore/js/download_dialog.js](ui_vp/uiVPAtlas/explore/js/download_dialog.js), [explore/index.html](ui_vp/uiVPAtlas/explore/index.html), [js/api.js](ui_vp/uiVPAtlas/js/api.js)
+- **What's in it.** The columns match the public downloads, so files from different people combine cleanly. Unlike the public downloads, it includes the landowner contact details you entered on your own pools and visits; the dialog and README say to keep the file private. Other people's email addresses are still removed, and survey observers are user ids, as in the public survey download. Each visit is one row, carrying its latest review (the public visit file repeats a visit once per review).
+- **Only your own.** The download requires being signed in, and the server always uses the signed-in account; there's no way to ask for someone else's data. One ZIP rather than several CSVs because phones handle a single download far better.
+- **Offline.** The item needs a network connection; offline it says so instead of opening the dialog.
+
+### Public downloads — landowner details and emails removed
+
+- **The gap.** Three public CSV downloads still carried personal information, although January's request to retract landowner details from downloads looked done (K. Tolan, 2026-01-07). The Atlas Visit CSV (`/pools/visit/csv`, also served at `/visit/csv`) included the landowner name, email, phone and address entered on about 700 visits, plus 1,880 email addresses in all. The review CSV (`/review/csv`) carried the same visit landowner details through its join, plus 2,016 emails. The mapped-pool CSV (`/pools/mapped/csv`) had 208 emails and 4 landowner names. The GeoJSON and shapefile downloads were already clean.
+- **The fix.** Every row of those three CSVs now goes through one shared scrub: landowner contact fields (the visit's landowner record and the mapped pool's landowner columns) are dropped, and every email is removed, as the GeoJSON downloads already did. The landowner *permission* flags (`visitLandownerPermission`, `visitUserIsLandowner`, `mappedLandownerPermission`) stay; they hold no contact details. [api_vp/_helpers/scrub.js](api_vp/_helpers/scrub.js), [api_vp/vpVisit/vpVisit.routes.js](api_vp/vpVisit/vpVisit.routes.js), [api_vp/vpMapped/vpMapped.routes.js](api_vp/vpMapped/vpMapped.routes.js), [api_vp/vpReview/vpReview.routes.js](api_vp/vpReview/vpReview.routes.js)
+- **Blank cells, not "null".** These three CSVs now write missing values as empty cells, like the survey CSV, instead of the text `null`.
+- **Still open.** The JSON endpoint behind the pool page's visit list (`/pools/visit/pool/<poolId>`) still returns visit landowner details to anyone. It feeds app pages, so fixing it needs care and will follow separately.
+
+### Testing
+
+- [test_stack.sh](test_stack.sh) now checks that the public visit, mapped and review CSVs contain no emails or landowner contact columns, and that `/mydata/summary` and `/mydata/zip` refuse requests without a sign-in.
+
+### Service worker / build
+
+- `manifest.json` 3.5.392 → 3.5.393 via `node sw-build.js patch`. No `urlsToCache.js` change (no new client files). **API rebuild required:** new `/mydata` routes ([api_vp/vpMyData/](api_vp/vpMyData/)), a small ZIP writer on Node's built-in zlib ([api_vp/_helpers/zip.js](api_vp/_helpers/zip.js)), and the CSV scrub.
+
+## v3.5.392
+
+### Explore — admins can filter the map by user
+
+- **The request.** "Allow to filter the map by username was a feature in the old version, but not the updated website", suggested to sit under Zoom to Lat/Long in the menu since average users won't need it (K. Tolan, 2026-09-24).
+- **The change.** Admins get a new **Filter by User…** item in the Explore menu (☰), right below Zoom to Lat/Lon. It lists every user linked to a pool, with how many pools each is linked to; type to narrow the list, then tap a name. The map, pool list and summary then show only the pools that user mapped, visited (as the submitter or the named observer), or monitored. It combines with the other filters (town, status, Visited, and so on). [explore/index.html](ui_vp/uiVPAtlas/explore/index.html), [explore/js/url_state.js](ui_vp/uiVPAtlas/explore/js/url_state.js)
+- **Seeing and clearing it.** While it's on, a **User: name** chip shows in the filter row; its × (or Clear All) turns it off, as does **Clear Filter** in the dialog. The summary pane names the user too ("… linked to user name"), and the menu item shows the current name. The filter is saved with your other filters and goes in the page URL as `user=`, so an admin can share a filtered view with another admin. [explore/js/filter_bar.js](ui_vp/uiVPAtlas/explore/js/filter_bar.js), [explore/js/pool_summary.js](ui_vp/uiVPAtlas/explore/js/pool_summary.js)
+- **Admin-only.** Non-admins don't see the menu item, and a saved or shared user filter is ignored for them.
+- **Matching.** Exact username, ignoring case, like the old site's User box. Some visit observers are recorded as full names rather than usernames ("Ken Minck"); those appear in the list as written.
+
+### Explore — "Mine" finds pools visited by several people
+
+- **The bug.** The pool list merges each pool's visits and surveys into one row, and that merge kept only the first visit's user. On the 155 pools visited by more than one person, **Mine** found the pool only if your visit happened to come first. **The fix.** The merge now keeps every user linked to the pool, and Mine and Filter by User both use that full list. [explore/js/pool_list.js](ui_vp/uiVPAtlas/explore/js/pool_list.js), [explore/js/url_state.js](ui_vp/uiVPAtlas/explore/js/url_state.js)
+- **When it takes effect.** Pool data already saved on a device keeps working as before until it next refreshes: automatically when the pool counts change, or right away with **Refresh Pool Data** in the menu. No forced re-download.
+
+### Documentation
+
+- Closed out the 2026-12-14 changelog (dropped `-partial`).
+
+### Service worker / build
+
+- `manifest.json` 3.5.391 → 3.5.392 via `node sw-build.js patch`. `urlsToCache.js` adds `/docs/CHANGELOG-2026-12-16-partial.md` and uses the final name for 2026-12-14. UI rebuild only.

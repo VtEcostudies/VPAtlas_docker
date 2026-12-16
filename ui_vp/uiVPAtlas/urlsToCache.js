@@ -73,7 +73,8 @@ appConfig.urlsToCache = [
 '/docs/CHANGELOG-2026-06-05.md',
 '/docs/CHANGELOG-2026-06-07.md',
 '/docs/CHANGELOG-2026-08-17.md',
-'/docs/CHANGELOG-2026-12-14-partial.md',
+'/docs/CHANGELOG-2026-12-16-partial.md',
+'/docs/CHANGELOG-2026-12-14.md',
 '/docs/CHANGELOG-2026-12-13.md',
 '/docs/CHANGELOG-2026-09-04.md',
 '/docs/CHANGELOG-2026-09-02.md',
@@ -102,6 +103,7 @@ appConfig.urlsToCache = [
 '/js/cache_keys.js',
 '/js/require_online.js',
 '/js/net_status.js',
+'/js/record_delete.js',
 
 // === Explore JS modules ===
 '/explore/js/utils.js',

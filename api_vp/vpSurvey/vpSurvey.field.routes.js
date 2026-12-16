@@ -9,6 +9,7 @@
 const express = require('express');
 const router = express.Router();
 const service = require('./vpSurvey.field.service');
+const { canEditSurvey } = require('./vpSurvey.authz');
 
 router.get('/:id', getById);
 router.post('/', create);
@@ -46,7 +47,9 @@ function create(req, res, next) {
         });
 }
 
-function update(req, res, next) {
+// PUT /survey/field/:id — the survey's owner, or an admin.
+async function update(req, res, next) {
+    try { if (!(await canEditSurvey(req, res))) return; } catch (err) { return next(err); }
     let id = req.params.id;
     console.log(`vpSurvey.field.routes.update id=${id} req.body:`);
     console.dir(req.body, { depth: 3 });

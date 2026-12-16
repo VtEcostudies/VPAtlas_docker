@@ -41,6 +41,15 @@ the full why.
   dev rebuild (`docker compose ... up -d --build ui_vp`) and
   `deploy/deploy-dev.sh deploy|ui|logs` (which targets the dev.vpatlas.org
   stack) remain fine as routine workflow. When in doubt → ask, don't run.
+- **Prod only after dev-remote testing** (2026-12-16) — A release goes to
+  prod only after it has been deployed to dev.vpatlas.org
+  (`deploy/deploy-dev.sh deploy`) and tested there. Local testing
+  (localhost:8090, `test_stack.sh`, Playwright) is not enough on its own.
+  Don't offer a prod deploy straight from local; the next step after a
+  local build is dev-remote. This adds to the rule above: dev-remote
+  testing, then the user's explicit "deploy to prod". `deploy-dev.sh`
+  pushes what is committed, so it needs a commit first, and the user
+  commits.
 
 How to add a new locked decision: when the user says "we decided X" /
 "don't do Y" / "from now on Z," append a bullet here in the same change.

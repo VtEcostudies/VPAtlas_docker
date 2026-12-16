@@ -4,7 +4,8 @@ const routes = require('../_helpers/routes');
 const convert = require('json-2-csv');
 const service = require('./vpMapped.service');
 const fs = require('fs');
-const { scrubEmails } = require('../_helpers/scrub');
+const { scrubEmails, scrubPublicRow } = require('../_helpers/scrub');
+const { requireAdmin } = require('../_helpers/authz');
 
 // routes NOTE: routes with names for same method (ie. GET) must be above routes
 // for things like /:id, or they are missed/skipped.
@@ -83,8 +84,10 @@ function getCsv(req, res, next) {
     service.getAll(req.query)
         .then(items => {
             if (items.rows) {
+              // Public endpoint: no landowner contact details, no emails.
+              items.rows.forEach(scrubPublicRow);
               convert.json2csv(items.rows, (err, csv) => {
-                if (err) next(err);
+                if (err) return next(err);
                 if (req.query.download) {
                       var file = csv;
                       res.setHeader('Content-disposition', 'attachment; filename=vp_mapped.csv');
@@ -93,7 +96,7 @@ function getCsv(req, res, next) {
                 } else {
                   res.send(csv);
                 }
-              });
+              }, { emptyFieldValue: '' });
             }
             else {res.json(items);}
         })
@@ -188,7 +191,9 @@ function create(req, res, next) {
         });
 }
 
+// PUT /pools/mapped/:id — admin only (Edit Pool is admin-only in the app).
 function update(req, res, next) {
+    if (!requireAdmin(req, res, 'edit pools')) return;
     service.update(req.params.id, req.body)
         .then((item) => res.json(item))
         .catch(err => {
@@ -200,8 +205,27 @@ function update(req, res, next) {
         });
 }
 
-function _delete(req, res, next) {
-    service.delete(req.params.id)
-        .then(() => res.json({}))
-        .catch(err => next(err));
+// DELETE /pools/mapped/:id — admin only, and only once nothing points at
+// the pool: its visits, surveys and reviews have to be deleted (or moved
+// with Reassign) first, so deleting a pool never silently wipes field data.
+async function _delete(req, res, next) {
+    if (!requireAdmin(req, res, 'delete pools')) return;
+    try {
+        let id = req.params.id;
+        let b = await service.getDeleteBlockers(id);
+        if (!b) return res.sendStatus(404);
+        if (b.visits || b.surveys || b.reviews) {
+            let parts = [];
+            if (b.visits)  parts.push(`${b.visits} visit${b.visits === 1 ? '' : 's'}`);
+            if (b.surveys) parts.push(`${b.surveys} survey${b.surveys === 1 ? '' : 's'}`);
+            if (b.reviews) parts.push(`${b.reviews} review${b.reviews === 1 ? '' : 's'}`);
+            return res.status(409).json({
+                name: 'ConflictError',
+                message: `Pool ${id} still has ${parts.join(', ')}. Delete those first, or mark the pool Duplicate or Eliminated instead.`,
+                ...b
+            });
+        }
+        await service.delete(id);
+        res.json({ mappedPoolId: id });
+    } catch (err) { next(err); }
 }

@@ -164,7 +164,7 @@ async function update(id, body) {
 
   // 1. Update parent row
   let parentCols = pgUtil.parseColumns(parentBody, 2, [id], parentColumns);
-  let parentText = `UPDATE vpsurvey SET (${parentCols.named}) = (${parentCols.numbered}) WHERE "surveyId"=$1 RETURNING "surveyId"`;
+  let parentText = `UPDATE vpsurvey SET (${parentCols.named}) = ROW(${parentCols.numbered}) WHERE "surveyId"=$1 RETURNING "surveyId"`;
   console.log('field.service=>update parent:', parentText, parentCols.values);
 
   let parentRes = await query(parentText, parentCols.values);

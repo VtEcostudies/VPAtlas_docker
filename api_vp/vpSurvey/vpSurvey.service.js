@@ -21,12 +21,15 @@ module.exports = {
     getById,
     getByPoolId,
     getGeoJson,
+    getObserverIdMap,
     getShapeFile,
     upload,
     history,
     create,
     update,
-    delete: _delete
+    delete: _delete,
+    deleteSurvey,
+    getOwner
 };
 
 //file scope list of vpSurvey tables' columns retrieved at app startup (see 'getColumns()' below)
@@ -201,8 +204,10 @@ async function getAll(params={}) {
     vpSurvey."updatedAt" AS "surveyUpdatedAt",
     vpSurvey."createdAt" AS "surveyCreatedAt",
     (SELECT array_agg(
-      "surveyAmphibEdgeWOFR"+"surveyAmphibEdgeSPSA"+"surveyAmphibEdgeJESA"+"surveyAmphibEdgeBLSA"+
-      "surveyAmphibInteriorWOFR"+"surveyAmphibInteriorSPSA"+"surveyAmphibInteriorJESA"+"surveyAmphibInteriorBLSA")
+      -- Egg-mass counts may be NULL (not recorded; migration 030). Sum what was
+      -- recorded; NULL only when all eight are NULL.
+      (SELECT SUM(n) FROM unnest(ARRAY["surveyAmphibEdgeWOFR","surveyAmphibEdgeSPSA","surveyAmphibEdgeJESA","surveyAmphibEdgeBLSA",
+        "surveyAmphibInteriorWOFR","surveyAmphibInteriorSPSA","surveyAmphibInteriorJESA","surveyAmphibInteriorBLSA"]) AS n)::int)
       AS "sumAmphib" FROM vpsurvey_amphib WHERE "surveyAmphibSurveyId"="surveyId"),
     --vpsurvey_amphib.*,
     --to_json(vpsurvey_amphib) AS "surveyAmphib",
@@ -280,8 +285,10 @@ function getById(surveyId) {
 --  ) as so),
 
   (SELECT array_agg
-    ("surveyAmphibEdgeWOFR"+"surveyAmphibEdgeSPSA"+"surveyAmphibEdgeJESA"+"surveyAmphibEdgeBLSA"+
-    "surveyAmphibInteriorWOFR"+"surveyAmphibInteriorSPSA"+"surveyAmphibInteriorJESA"+"surveyAmphibInteriorBLSA")
+    (-- Egg-mass counts may be NULL (not recorded; migration 030). Sum what was
+      -- recorded; NULL only when all eight are NULL.
+      (SELECT SUM(n) FROM unnest(ARRAY["surveyAmphibEdgeWOFR","surveyAmphibEdgeSPSA","surveyAmphibEdgeJESA","surveyAmphibEdgeBLSA",
+        "surveyAmphibInteriorWOFR","surveyAmphibInteriorSPSA","surveyAmphibInteriorJESA","surveyAmphibInteriorBLSA"]) AS n)::int)
     AS "sumAmphib"
     FROM vpsurvey_amphib
     WHERE "surveyAmphibSurveyId"="surveyId"),
@@ -338,6 +345,13 @@ function getByPoolId(poolId) {
   WHERE "surveyPoolId"=$1`
 
   return query(text, [poolId]);
+}
+
+// Lower-cased email → vpuser.id, for replacing observer emails with ids in
+// public downloads (_helpers/survey_public.js).
+async function getObserverIdMap() {
+    const res = await query(`SELECT id, LOWER(email) AS email FROM vpuser WHERE email IS NOT NULL`);
+    return new Map(res.rows.map(r => [r.email, r.id]));
 }
 
 async function getGeoJson(params={}) {
@@ -618,7 +632,7 @@ async function create(body) {
 
 async function update(id, body) {
     var queryColumns = pgUtil.parseColumns(body, 2, [id], staticColumns);
-    text = `update vpSurvey set (${queryColumns.named}) = (${queryColumns.numbered}) where "surveyId"=$1 returning "surveyId"`;
+    text = `update vpSurvey set (${queryColumns.named}) = ROW(${queryColumns.numbered}) where "surveyId"=$1 returning "surveyId"`;
     console.log(text, queryColumns.values);
     return new Promise(async (resolve, reject) => {
       await query(text, queryColumns.values)
@@ -629,6 +643,23 @@ async function update(id, body) {
 
 async function _delete(id) {
     return await query(`delete from vpsurvey where "surveyId"=$1;`, [id]);
+}
+
+// Admin delete. vpsurvey_equipment_status references vpsurvey with no ON
+// DELETE, so clear it first in the same transaction; amphib, macro, year
+// and photo rows cascade.
+async function deleteSurvey(id) {
+    return db.pgpDb.tx(async t => {
+        await t.none(`DELETE FROM vpsurvey_equipment_status WHERE "surveyEquipmentSurveyId"=$1`, [id]);
+        const r = await t.result(`DELETE FROM vpsurvey WHERE "surveyId"=$1`, [id]);
+        return { surveyId: Number(id), surveysDeleted: r.rowCount };
+    });
+}
+
+// Who owns a survey (for the edit check). NULL = no such survey.
+async function getOwner(id) {
+    const res = await query(`SELECT "surveyId", "surveyUserId", "surveyUserEmail" FROM vpsurvey WHERE "surveyId"=$1`, [id]);
+    return res.rowCount ? res.rows[0] : null;
 }
 
 async function history(params={}) {

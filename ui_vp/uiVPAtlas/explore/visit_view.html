@@ -50,6 +50,7 @@
             <div class="detail-actions">
                 <button id="btn_add_review" class="action-button" style="display:none;">+ Review</button>
                 <button id="btn_edit" class="action-button" style="display:none;">Edit Visit</button>
+                <button id="btn_delete" class="action-button" style="display:none; color:var(--danger-color); border-color:var(--danger-color);">Delete</button>
                 <button class="action-overflow-btn" id="action_menu_btn"><i class="fa fa-ellipsis-v"></i></button>
                 <div class="action-overflow-panel" id="action_menu_panel"></div>
             </div>
@@ -108,6 +109,7 @@
 
     <script type="module">
         import { fetchVisitById, fetchVisitPhotos, fetchReviewsByVisit, deleteVisitById } from '/js/api.js';
+        import { confirmAndDelete } from '/js/record_delete.js';
         import { isOnline } from '/js/net_status.js';
         import { getLocal } from '/js/storage.js';
         import { MY_VISITS_CACHE_KEY } from '/js/cache_keys.js';
@@ -236,7 +238,7 @@
                 });
                 initMap(visit, mapped);
 
-                // Edit button (owner only), Review button (admins only)
+                // Edit (owner or admin), Review (admins), Delete (admin; owner until reviewed)
                 let user = await getUser();
                 if (user) {
                     let isAdmin = user.userrole === 'admin';
@@ -250,12 +252,16 @@
                     let poolId = visit.visitPoolId || (mapped && mapped.mappedPoolId) || '';
                     let menuItems = [];
 
-                    if (isOwner) {
+                    // Admins can edit anyone's visit (corrections, cleanup).
+                    // The server keeps the visit credited to its original
+                    // submitter/observer whoever edits it.
+                    if (isOwner || isAdmin) {
+                        let editUrl = `/survey/visit_create.html?visitId=${visitId}`;
                         let editBtn = document.getElementById('btn_edit');
                         editBtn.style.display = 'inline-block';
-                        editBtn.addEventListener('click', () =>
-                            window.location.href = `/survey/visit_create.html?visitId=${visitId}`);
-                        menuItems.push({ label: 'Edit Visit', action: () => window.location.href = `/survey/visit_create.html?visitId=${visitId}` });
+                        if (!isOwner) editBtn.title = 'Edit as admin: the visit stays credited to its observer';
+                        editBtn.addEventListener('click', () => window.location.href = editUrl);
+                        menuItems.push({ label: isOwner ? 'Edit Visit' : 'Edit Visit (admin)', action: () => window.location.href = editUrl });
                     }
 
                     if (isAdmin) {
@@ -268,33 +274,26 @@
 
                     // Delete: admins always; owners only if not yet reviewed.
                     // Server gates the same condition as defense in depth.
+                    // An admin deleting a reviewed visit deletes its
+                    // reviews with it (server, one transaction).
                     if (isAdmin || (isOwner && !isReviewed)) {
-                        menuItems.push({
-                            label: 'Delete Visit',
-                            action: async () => {
-                                if (!confirm(`Permanently delete visit #${visitId} from the server?`)) return;
-                                try {
-                                    await deleteVisitById(visitId);
-                                    window.location.href = '/explore/visit_list.html';
-                                } catch (e) {
-                                    console.error('visit_view: delete failed', e);
-                                    // Offline detection: TypeError from a
-                                    // network-failed fetch, or navigator.onLine
-                                    // false, or a fetch error message we
-                                    // recognize. Server is unchanged.
-                                    let offline = (typeof navigator !== 'undefined' && navigator.onLine === false)
-                                        || (e instanceof TypeError)
-                                        || /failed to fetch|networkerror|load failed/i.test(((e && e.message) || ''));
-                                    if (offline) {
-                                        alert("Can't reach the server — you appear to be offline. The visit was NOT deleted; try again when you're back online.");
-                                        return;
-                                    }
-                                    let msg = (e && (e.message || e.detail))
-                                        || (typeof e === 'string' ? e : JSON.stringify(e));
-                                    alert(`Delete failed: ${msg}`);
-                                }
-                            }
+                        let nReviews = reviews.length || (isReviewed ? 1 : 0);
+                        let confirmText = `Permanently delete visit #${visitId} to pool ${poolId}?`
+                            + (nReviews ? `\n\nIt has ${nReviews === 1 ? 'a review' : nReviews + ' reviews'}, which will be deleted too.` : '')
+                            + `\n\nThis can't be undone.`;
+                        let doDelete = () => confirmAndDelete({
+                            confirmText,
+                            run: () => deleteVisitById(visitId),
+                            // Owners go back to their own list; an admin
+                            // deleting someone else's visit goes to the pool.
+                            onDone: () => window.location.href = (isOwner || !poolId)
+                                ? '/explore/visit_list.html'
+                                : `/explore/pool_view.html?poolId=${encodeURIComponent(poolId)}`
                         });
+                        let delBtn = document.getElementById('btn_delete');
+                        delBtn.style.display = 'inline-block';
+                        delBtn.addEventListener('click', doDelete);
+                        menuItems.push({ label: 'Delete Visit', action: doDelete });
                     }
 
                     menuItems.push({ label: 'System Info', action: () => window.location.href = '/explore/system.html' });

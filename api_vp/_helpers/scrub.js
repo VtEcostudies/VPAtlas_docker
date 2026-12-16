@@ -89,4 +89,32 @@ function scrubEmails(obj) {
     return obj;
 }
 
-module.exports = { scrubEmails, looksLikeEmail, redactEmbeddedEmails };
+// Landowner contact details: third-party PII that never goes out on a
+// public endpoint, whatever the value looks like. Names, phones and
+// addresses don't look like emails, so scrubEmails alone misses them.
+// The permission flags (mappedLandownerPermission,
+// visitLandownerPermission, visitUserIsLandowner) carry no contact
+// details and stay.
+const LANDOWNER_KEYS = [
+    'visitLandowner',               // JSONB: name/email/phone/address
+    'mappedLandownerInfo',
+    'mappedLandownerName',
+    'mappedLandownerAddress',
+    'mappedLandownerTown',
+    'mappedLandownerStateAbbrev',
+    'mappedLandownerZip5',
+    'mappedLandownerPhone',
+    'mappedLandownerEmail',
+];
+
+function scrubLandowner(obj) {
+    if (obj && typeof obj === 'object') LANDOWNER_KEYS.forEach(k => { delete obj[k]; });
+    return obj;
+}
+
+// One row of a public download: no landowner contact details, no emails.
+function scrubPublicRow(row) {
+    return scrubEmails(scrubLandowner(row));
+}
+
+module.exports = { scrubEmails, looksLikeEmail, redactEmbeddedEmails, scrubLandowner, scrubPublicRow, LANDOWNER_KEYS };

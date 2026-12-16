@@ -7,7 +7,8 @@
 
     Token pattern adapted from CSWG BeeWiki beewiki-filters.js.
 */
-import { filters, putUserState, buildSearchTerm, DEFAULT_STATUSES, DATA_TYPES } from './url_state.js';
+import { filters, putUserState, buildSearchTerm, DEFAULT_STATUSES, DATA_TYPES, activeUserFilter } from './url_state.js';
+import { escapeHtml } from './utils.js';
 import { fetchTowns, fetchCounties, fetchPools, fetchMappedPoolStats } from '/js/api.js';
 import { getUser } from '/js/auth.js';
 import { GPSMonitor } from '/survey/js/gps_monitor.js';
@@ -20,6 +21,8 @@ import { getPinnedPoolId, clearPin } from './pool_list.js';
 document.addEventListener('explore:pin-changed', () => renderTokens());
 
 var onFilterChange = null;
+var onPoolZoom = null;      // see initFilterBar opts
+var findPoolId = null;      // text → canonical pool ID, or null
 var typeaheadTimer = null;
 var allTowns = [];
 var allCounties = [];
@@ -43,8 +46,16 @@ function distMeters(a, b) {
 // =============================================================================
 // INIT
 // =============================================================================
-export function initFilterBar(filterCallback) {
+// opts.onPoolZoom(poolId) → boolean: select the pool and zoom the map to
+// it without filtering anything out. Returns false when the pool has no
+// marker on the map (hidden by other filters); the search then falls back
+// to filtering to that pool.
+// opts.findPoolId(text) → the canonical ID of the pool whose ID equals text
+// (case-insensitive), or null.
+export function initFilterBar(filterCallback, opts = {}) {
     onFilterChange = filterCallback;
+    onPoolZoom = opts.onPoolZoom || null;
+    findPoolId = opts.findPoolId || null;
 
     const container = document.getElementById('filter_container');
     if (!container) return;
@@ -62,6 +73,11 @@ export function initFilterBar(filterCallback) {
                 <button id="filter_pool_id_clear" class="input-clear-btn" style="display:none;">&times;</button>
                 <div id="pool_id_suggestions" class="dropdown-suggestions"></div>
             </div>
+            <label id="pool-zoom-toggle" class="data-type-btn" style="display:flex; align-items:center; gap:4px; cursor:pointer;"
+                title="On: searching for a pool zooms the map to it and keeps nearby pools visible. Off: show only the matching pool(s).">
+                <input type="checkbox" id="filter_pool_zoom_only" style="width:auto; margin:0; accent-color:var(--primary-color);">
+                <span style="font-size:12px;">Zoom only</span>
+            </label>
 
             <!-- Town type-ahead -->
             <div style="position:relative; flex-shrink:1; min-width:0;">
@@ -435,6 +451,9 @@ function setupPoolIdSearch() {
         if (e.key === 'Enter') {
             e.preventDefault();
             sugBox.style.display = 'none';
+            // Zoom-only mode: an exact pool ID zooms to that pool. Anything
+            // else (a partial ID) filters, as before.
+            if (zoomToPoolOnly(input.value.trim())) return;
             // Free-text submit → substring match (poolIdExact: false).
             // The user picks exact-match by clicking a suggestion from the
             // dropdown; typing-then-Enter intentionally widens.
@@ -459,6 +478,44 @@ function setupPoolIdSearch() {
         // pools again.
         applyFilters({ noZoom: true });
     });
+
+    let zoomOnlyCb = document.getElementById('filter_pool_zoom_only');
+    if (zoomOnlyCb) {
+        zoomOnlyCb.checked = filters.poolIdZoomOnly !== false;
+        zoomOnlyCb.addEventListener('change', () => {
+            filters.poolIdZoomOnly = zoomOnlyCb.checked;
+            putUserState(1, { poolIdZoomOnly: filters.poolIdZoomOnly });
+        });
+    }
+}
+
+// "Zoom only" pool search (K. Tolan request, 2026-09-24 #6): select the pool
+// and zoom the map to it, leaving surrounding pools visible, instead of
+// filtering everything else out. Returns true when it handled the search.
+// Any pool-ID filter left over from an earlier search is cleared first, and
+// the zoom waits for that re-render so the pool's marker exists.
+function zoomToPoolOnly(text) {
+    if (!text || filters.poolIdZoomOnly === false || !onPoolZoom || !findPoolId) return false;
+    let poolId = findPoolId(text);
+    if (!poolId) return false;          // not an exact pool ID → caller filters
+    if (filters.poolIdSearch) {
+        filters.poolIdSearch = '';
+        filters.poolIdExact = false;
+        putUserState(1, { poolIdSearch: '', poolIdExact: false });
+        renderTokens();
+        let fallback = () => { if (!onPoolZoom(poolId)) filterToPool(poolId); };
+        applyFilters({ noZoom: true, afterRender: fallback });
+        return true;
+    }
+    return onPoolZoom(poolId);
+}
+
+function filterToPool(poolId) {
+    filters.poolIdSearch = poolId;
+    filters.poolIdExact = true;
+    putUserState(1, { poolIdSearch: poolId, poolIdExact: true });
+    renderTokens();
+    applyFilters();
 }
 
 async function fetchPoolSuggestions(text, sugBox) {
@@ -490,6 +547,7 @@ async function fetchPoolSuggestions(text, sugBox) {
                 document.getElementById('filter_pool_id').value = val;
                 document.getElementById('filter_pool_id_clear').style.display = 'block';
                 sugBox.style.display = 'none';
+                if (zoomToPoolOnly(val)) return;
                 // Picking a specific pool from the suggestion list → exact
                 // match. Otherwise a chosen "SDF123" would also leave
                 // SDF1234, SDF1235, etc. on the map/list because the
@@ -682,6 +740,10 @@ function renderTokens() {
     if (filters.nearMeKm > 0 && filters.nearMeOrigin) {
         tokens.push({ key: 'nearMe', value: `${filters.nearMeKm} km`, label: 'Near me' });
     }
+    // Admin "Filter by user" (explore menu) — empty unless enabled for an admin.
+    if (activeUserFilter()) {
+        tokens.push({ key: 'userName', value: activeUserFilter(), label: 'User' });
+    }
     // Pinned-for-PoolFinder chip — separate from the map halo / hamburger
     // shortcut, so the user has an obvious one-tap way to clear it from
     // the same row as the rest of the active filter chips.
@@ -701,7 +763,7 @@ function renderTokens() {
             : t.key === 'countyName' ? `data-remove-county="${t.value}"`
             : t.key === 'poolStatus' ? `data-remove-status="${t.value}"`
             : `data-remove-key="${t.key}"`;
-        return `<span class="filter-token"><span class="filter-token-label">${t.label}: <strong>${t.value}</strong></span><button class="filter-token-remove" ${removeData} title="Remove">&times;</button></span>`;
+        return `<span class="filter-token"><span class="filter-token-label">${t.label}: <strong>${escapeHtml(t.value)}</strong></span><button class="filter-token-remove" ${removeData} title="Remove">&times;</button></span>`;
     }).join('');
 
     // Clear all button if multiple tokens
@@ -747,6 +809,8 @@ function renderTokens() {
                     cb.dispatchEvent(new Event('change'));
                 }
                 putUserState(1, { nearMeKm: 0, nearMeOrigin: null });
+            } else if (btn.dataset.removeKey === 'userName') {
+                putUserState(1, { userName: '' });
             } else if (btn.dataset.removeKey === 'pinnedPool') {
                 // pool_list owns the pin state; clearPin() handles state +
                 // row UI + onPinDeselect callback (which clears the map
@@ -769,6 +833,7 @@ function renderTokens() {
             filters.poolIdExact = false;
             filters.townNames = [];
             filters.countyNames = [];
+            filters.userName = '';
             filters.poolStatuses = [...DEFAULT_STATUSES];
             document.getElementById('filter_pool_id').value = '';
             document.getElementById('filter_pool_id_clear').style.display = 'none';
@@ -780,6 +845,13 @@ function renderTokens() {
             applyFilters();
         });
     }
+}
+
+// Admin "Filter by user" from the explore menu. '' clears it.
+export function setUserFilter(name) {
+    putUserState(1, { userName: String(name || '').trim() });
+    renderTokens();
+    applyFilters();
 }
 
 // =============================================================================

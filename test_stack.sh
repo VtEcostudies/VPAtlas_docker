@@ -177,6 +177,55 @@ else
     fail "GET /survey returned $http_code"
 fi
 
+# Public VPMon downloads must not carry email addresses (observers are
+# exported as user ids / anon- keys; _helpers/survey_public.js), and the CSV
+# writes missing values as empty cells, not the text "null".
+for fmt in csv geojson; do
+    body=$(curl -s --max-time 60 "$API_URL/survey/$fmt" 2>/dev/null)
+    n_email=$(printf '%s' "$body" | grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z.]{2,}' | wc -l)
+    if [ -z "$body" ]; then
+        fail "GET /survey/$fmt returned an empty body"
+    elif [ "$n_email" -eq 0 ]; then
+        pass "/survey/$fmt contains no email addresses"
+    else
+        fail "/survey/$fmt contains $n_email email address(es)" "Public download must export observer ids, not emails"
+    fi
+done
+n_null=$(curl -s --max-time 60 "$API_URL/survey/csv" 2>/dev/null | grep -oE '(^|,)null(,|$)' | wc -l)
+if [ "$n_null" -eq 0 ]; then
+    pass "/survey/csv writes missing values as empty cells, not \"null\""
+else
+    fail "/survey/csv has $n_null literal \"null\" cells" "Expected emptyFieldValue: '' in vpSurvey.routes getCsv"
+fi
+
+# Public visit / mapped / review CSVs: no emails and no landowner contact
+# columns (scrubPublicRow in _helpers/scrub.js). The visit and review CSVs
+# used to carry the visitLandowner JSONB — names, emails, phones, addresses.
+for ep in pools/visit/csv pools/mapped/csv review/csv; do
+    body=$(curl -s --max-time 120 "$API_URL/$ep" 2>/dev/null)
+    if [ -z "$body" ]; then
+        fail "GET /$ep returned an empty body"
+        continue
+    fi
+    n_email=$(printf '%s' "$body" | grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z.]{2,}' | wc -l)
+    n_owner=$(printf '%s' "$body" | head -1 | grep -oiE 'Landowner(Name|Email|Phone|Address|Info|Town|Zip5|StateAbbrev)' | wc -l)
+    if [ "$n_email" -eq 0 ] && [ "$n_owner" -eq 0 ]; then
+        pass "/$ep has no emails or landowner contact columns"
+    else
+        fail "/$ep leaks: $n_email email(s), $n_owner landowner contact column(s)" "Public CSV routes must scrubPublicRow each row"
+    fi
+done
+
+# "Download My Data" is the caller's own records: never without a token.
+for ep in mydata/summary mydata/zip; do
+    http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$API_URL/$ep" 2>/dev/null)
+    if [ "$http_code" = "401" ]; then
+        pass "GET /$ep without token returns 401"
+    else
+        fail "GET /$ep without token returned $http_code" "Expected 401 — personal data route must require auth"
+    fi
+done
+
 # Auth endpoint (should return 400 without credentials, not 500)
 http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 -X POST -H "Content-Type: application/json" -d '{}' "$API_URL/users/authenticate" 2>/dev/null)
 if [ "$http_code" = "400" ] || [ "$http_code" = "401" ]; then
@@ -455,6 +504,51 @@ print('ok' if rows else '')" 2>/dev/null)
         fi
     fi
 
+    # --- Permissions: a signed-in non-admin can't change other people's records ---
+    PLAIN_USER="__test_e2e_u_$$"
+    docker exec db_vp psql -U postgres -d vpatlas -q -c \
+      "INSERT INTO vpuser (username, email, hash, firstname, lastname, status, userrole)
+       VALUES ('${PLAIN_USER}', '${PLAIN_USER}@test.local', '${TEST_HASH}', 'Test', 'Plain', 'confirmed', 'user')
+       ON CONFLICT DO NOTHING;" 2>/dev/null
+    PLAIN_TOKEN=$(curl -s --max-time 5 -X POST -H "Content-Type: application/json" \
+      -d "{\"username\":\"${PLAIN_USER}\",\"password\":\"${TEST_PASS}\"}" \
+      "$API_URL/users/authenticate" 2>/dev/null \
+      | python3 -c "import sys,json; print(json.load(sys.stdin).get('token',''))" 2>/dev/null)
+
+    # expect_code <token> <METHOD> <path> <expected http code> [json body]
+    expect_code() {
+        local code
+        code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 -X "$2" \
+          -H "Authorization: Bearer $1" -H "Content-Type: application/json" \
+          ${5:+-d "$5"} "$API_URL/$3" 2>/dev/null)
+        if [ "$code" = "$4" ]; then
+            pass "$2 /$3 → $4"
+        else
+            fail "$2 /$3 returned $code, expected $4" "Write routes must check who is calling (api_vp/_helpers/authz.js)"
+        fi
+    }
+
+    if [ -n "$PLAIN_TOKEN" ]; then
+        if [ -n "$CREATED_VISIT_ID" ]; then
+            expect_code "$PLAIN_TOKEN" PUT    "pools/visit/$CREATED_VISIT_ID"        403 '{"visitPoolMapper":"x"}'
+            expect_code "$PLAIN_TOKEN" DELETE "pools/visit/$CREATED_VISIT_ID"        403
+            expect_code "$PLAIN_TOKEN" POST   "pools/visit/$CREATED_VISIT_ID/photos" 403
+        fi
+        expect_code "$PLAIN_TOKEN" PUT    "pools/mapped/__TEST_POOL_$$" 403 '{"mappedComments":"x"}'
+        expect_code "$PLAIN_TOKEN" DELETE "pools/mapped/__TEST_POOL_$$" 403
+        expect_code "$PLAIN_TOKEN" DELETE "survey/0"                    403
+        expect_code "$PLAIN_TOKEN" POST   "review"                      403 '{}'
+        expect_code "$PLAIN_TOKEN" POST   "survey/s123/all"             403 '{}'
+        expect_code "$PLAIN_TOKEN" POST   "pools/visit/upload"          403
+    else
+        fail "Non-admin test user authentication failed" "permission checks skipped"
+    fi
+
+    # An admin can't delete a pool that still has a visit: 409, nothing removed.
+    if [ -n "$CREATED_VISIT_ID" ]; then
+        expect_code "$TOKEN" DELETE "pools/mapped/__TEST_POOL_$$" 409
+    fi
+
     # --- Cleanup: delete test data ---
     # Delete visits first (FK constraint), then pools, then user
     if [ -n "$CREATED_VISIT_ID" ] && [ "$CREATED_VISIT_ID" != "" ]; then
@@ -472,7 +566,7 @@ fi
 
 # Always clean up test user from DB
 docker exec db_vp psql -U postgres -d vpatlas -q -c \
-  "DELETE FROM vpuser WHERE username='${TEST_USER}';" 2>/dev/null
+  "DELETE FROM vpuser WHERE username IN ('${TEST_USER}', '__test_e2e_u_$$');" 2>/dev/null
 
 # =============================================================================
 section "Cross-Service Integration"

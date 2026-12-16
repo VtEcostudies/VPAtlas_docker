@@ -113,8 +113,10 @@ vpmapped."updatedAt" AS "mappedUpdatedAt",
   COALESCE("visitFingerNailClams",0)
 AS "speciesCount",
 (SELECT array_agg( --sumAmphib[0] and sumAmphib[1]
-  "surveyAmphibEdgeWOFR"+"surveyAmphibEdgeSPSA"+"surveyAmphibEdgeJESA"+"surveyAmphibEdgeBLSA"+
-  "surveyAmphibInteriorWOFR"+"surveyAmphibInteriorSPSA"+"surveyAmphibInteriorJESA"+"surveyAmphibInteriorBLSA")
+  -- Egg-mass counts may be NULL (not recorded; migration 030). Sum what was
+      -- recorded; NULL only when all eight are NULL.
+      (SELECT SUM(n) FROM unnest(ARRAY["surveyAmphibEdgeWOFR","surveyAmphibEdgeSPSA","surveyAmphibEdgeJESA","surveyAmphibEdgeBLSA",
+        "surveyAmphibInteriorWOFR","surveyAmphibInteriorSPSA","surveyAmphibInteriorJESA","surveyAmphibInteriorBLSA"]) AS n)::int)
   AS "sumAmphib" FROM vpsurvey_amphib WHERE "surveyAmphibSurveyId"="surveyId"),
 (SELECT
   "surveyMacroNorthFASH"+"surveyMacroEastFASH"+"surveyMacroSouthFASH"+"surveyMacroWestFASH"+

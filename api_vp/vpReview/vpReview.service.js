@@ -175,7 +175,7 @@ async function create(body) {
 async function update(id, body) {
     console.log(`vpReview.service.update | before pgUtil.parseColumns`, staticColumns);
     var queryColumns = pgUtil.parseColumns(body, 2, [id], staticColumns);
-    text = `update vpreview set (${queryColumns.named}) = (${queryColumns.numbered}) where "reviewId"=$1 returning "reviewId"`;
+    text = `update vpreview set (${queryColumns.named}) = ROW(${queryColumns.numbered}) where "reviewId"=$1 returning "reviewId"`;
     console.log(text, queryColumns.values);
     return new Promise(async (resolve, reject) => {
       await query(text, queryColumns.values)

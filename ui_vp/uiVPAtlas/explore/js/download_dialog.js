@@ -21,9 +21,16 @@
     ?visitNeedsReview=1 flag added in db_common.js + vpVisit.service.js.
 
     GeoJSON support is planned but not in v1.
+
+    openMyDataDialog(user) — "Download My Data", for every signed-in user.
+    Shows counts of the user's own records (GET /mydata/summary) and
+    downloads them as one ZIP of CSVs plus a README (GET /mydata/zip,
+    authenticated, so fetched as a Blob rather than a plain link). One file
+    because phones handle a single download far better than several.
 */
 
 import { filters, filterRowsByDataType } from './url_state.js';
+import { fetchMyDataSummary, fetchMyDataZip } from '/js/api.js';
 
 // appConfig is a top-level `const` in /js/config.js — a classic script loaded
 // BEFORE the module bundle. It exists as a lexical global, NOT as a property
@@ -340,5 +347,106 @@ export function openDownloadDialog(user, masterRows) {
 
         // Close after the last download has been triggered.
         setTimeout(close, kinds.length * 250 + 200);
+    });
+}
+
+// =============================================================================
+// Download My Data (any signed-in user)
+// =============================================================================
+export function openMyDataDialog(user) {
+    if (!user) return;
+    injectStyles();
+
+    let overlay = document.createElement('div');
+    overlay.className = 'dl-overlay';
+    overlay.innerHTML = `
+        <div class="dl-modal" role="dialog" aria-modal="true" aria-labelledby="md-title">
+            <div class="dl-header">
+                <h3 id="md-title">Download My Data</h3>
+                <button class="dl-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="dl-body">
+                <div class="dl-section">
+                    <div class="dl-section-label">Your records in VPAtlas</div>
+                    <div id="md-counts" style="font-size:15px;">Counting your records…</div>
+                </div>
+                <div class="dl-section">
+                    <div class="dl-note" style="font-size:13px; color:#555;">
+                        You'll get one ZIP file of spreadsheets (CSV), with a README that explains them.
+                        It includes the landowner contact details you entered, which the public downloads leave out, so keep it private.
+                    </div>
+                </div>
+            </div>
+            <div class="dl-error" id="md-error" style="display:none;"></div>
+            <div class="dl-footer">
+                <button class="dl-btn" id="md-cancel">Cancel</button>
+                <button class="dl-btn primary" id="md-download" disabled>Download</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(overlay);
+
+    let countsEl = overlay.querySelector('#md-counts');
+    let errEl = overlay.querySelector('#md-error');
+    let dlBtn = overlay.querySelector('#md-download');
+    let closed = false;
+
+    function close() {
+        closed = true;
+        document.removeEventListener('keydown', onKey);
+        try { document.body.removeChild(overlay); } catch(_) {}
+    }
+    function onKey(e) { if (e.key === 'Escape') close(); }
+    overlay.querySelector('.dl-close').addEventListener('click', close);
+    overlay.querySelector('#md-cancel').addEventListener('click', close);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+    document.addEventListener('keydown', onKey);
+
+    function showError(err) {
+        let msg = (err && err.status === 401)
+            ? 'Your sign-in has expired. Sign in again to download your data.'
+            : "Couldn't reach VPAtlas. Check your connection and try again.";
+        errEl.textContent = msg;
+        errEl.style.display = 'block';
+    }
+
+    fetchMyDataSummary().then(s => {
+        if (closed) return;
+        let rows = [
+            ['Pools you mapped', s.mapped],
+            ['Atlas Visits you submitted', s.visits],
+            ['Monitoring Surveys you submitted or observed', s.surveys],
+            ['Photos (as links)', s.photos],
+        ];
+        countsEl.innerHTML = `<table style="width:100%; border-collapse:collapse;">${rows.map(([label, n]) =>
+            `<tr><td style="padding:3px 0;">${label}</td><td style="padding:3px 0; text-align:right; font-weight:600;">${Number(n || 0).toLocaleString()}</td></tr>`
+        ).join('')}</table>`;
+        if (!(s.mapped || s.visits || s.surveys)) {
+            countsEl.innerHTML += `<div class="dl-note">You don't have any pools, visits or surveys in VPAtlas yet.</div>`;
+            return;
+        }
+        dlBtn.disabled = false;
+    }).catch(err => {
+        if (closed) return;
+        countsEl.textContent = '';
+        showError(err);
+    });
+
+    dlBtn.addEventListener('click', async () => {
+        errEl.style.display = 'none';
+        dlBtn.disabled = true;
+        dlBtn.textContent = 'Preparing…';
+        try {
+            let blob = await fetchMyDataZip();
+            let who = String(user.handle || user.username || 'me').replace(/[^A-Za-z0-9._-]+/g, '_');
+            let url = URL.createObjectURL(blob);
+            triggerDownload(url, `vpatlas_${who}_${todayStamp()}.zip`);
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            setTimeout(close, 300);
+        } catch (err) {
+            dlBtn.disabled = false;
+            dlBtn.textContent = 'Download';
+            showError(err);
+        }
     });
 }

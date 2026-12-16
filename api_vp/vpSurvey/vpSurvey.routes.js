@@ -9,6 +9,9 @@ const multer = require('multer');
 const upFile = multer({ dest: 'vpsurvey/uploads/' });
 const fs = require('fs');
 const { scrubEmails } = require('../_helpers/scrub');
+const { publicSurvey } = require('../_helpers/survey_public');
+const { requireAdmin, adminOnly } = require('../_helpers/authz');
+const { canEditSurvey } = require('./vpSurvey.authz');
 
 // routes NOTE: routes with names for same method (ie. GET) must be above routes
 // for things like /:id, or they are missed/skipped.
@@ -32,11 +35,12 @@ router.get('/:id', getById);
 router.get('/:id/photos', getPhotos);
 router.get('/pool/:poolId', getByPoolId);
 //router.get('/upload/history', getUploadHistory);
-router.post('/s123', postS123);
-router.post('/s123/attachments', postS123Attachments);
-router.post('/s123/all', postS123All);
-router.post('/s123/abort', postS123Abort);
-router.post('/upload', upFile.single('surveyUploadFile'), upload);
+// Survey123 imports and bulk CSV uploads are admin tools (admin/s123_*.html).
+router.post('/s123', adminOnly('run Survey123 imports'), postS123);
+router.post('/s123/attachments', adminOnly('run Survey123 imports'), postS123Attachments);
+router.post('/s123/all', adminOnly('run Survey123 imports'), postS123All);
+router.post('/s123/abort', adminOnly('run Survey123 imports'), postS123Abort);
+router.post('/upload', adminOnly('bulk-upload surveys'), upFile.single('surveyUploadFile'), upload);
 router.post('/', create);
 router.put('/:id', update);
 router.delete('/:id', _delete);
@@ -155,26 +159,26 @@ function getByPoolId(req, res, next) {
         .catch(err => next(err));
 }
 
-function getCsv(req, res, next) {
+async function getCsv(req, res, next) {
     console.log('vpSurvey.routes | getCsv', req.query);
-    service.getAll(req.query)
-        .then(items => {
-            if (items.rows) {
-              convert.json2csv(items.rows, (err, csv) => {
-                if (err) next(err);
-                if (req.query.download) {
-                      var file = csv;
-                      res.setHeader('Content-disposition', 'attachment; filename=vp_survey.csv');
-                      res.setHeader('Content-type', 'text/csv');
-                      res.send(file); //res.send not res.json
-                } else {
-                  res.send(csv);
-                }
-              });
+    try {
+        const [items, idMap] = await Promise.all([service.getAll(req.query), service.getObserverIdMap()]);
+        if (!items.rows) return res.json(items);
+        // Public download: observer emails become user ids / anonymous keys,
+        // empty observer slots export egg-mass counts as NA, and every other
+        // email is scrubbed. See _helpers/survey_public.js.
+        items.rows.forEach(row => publicSurvey(row, idMap));
+        // emptyFieldValue: write null as an empty cell (read as NA by R,
+        // pandas and Excel) instead of json-2-csv's default literal "null".
+        convert.json2csv(items.rows, (err, csv) => {
+            if (err) return next(err);
+            if (req.query.download) {
+                res.setHeader('Content-disposition', 'attachment; filename=vp_survey.csv');
+                res.setHeader('Content-type', 'text/csv');
             }
-            else {res.json(items);}
-        })
-        .catch(err => next(err));
+            res.send(csv); //res.send not res.json
+        }, { emptyFieldValue: '' });
+    } catch (err) { next(err); }
 }
 
 /*
@@ -193,12 +197,15 @@ function getGeoJson(req, res, next) {
     req.query['mappedPoolStatus|NOT IN'] = [ 'Eliminated', 'Duplicate' ];
   }
 
-    service.getGeoJson(req.query)
-        .then(items => {
+    Promise.all([service.getGeoJson(req.query), service.getObserverIdMap()])
+        .then(([items, idMap]) => {
             if (items.rows && items.rows[0].geojson) {
-              // Public endpoint — strip emails from every feature's
-              // properties (surveyUserEmail, mappedLandownerEmail, and any
-              // user column whose value happens to be an email address).
+              // Public endpoint — same shaping as the CSV: observer emails
+              // become ids, empty observer slots export NA egg-mass counts
+              // (_helpers/survey_public.js), then strip every other email
+              // (surveyUserEmail, mappedLandownerEmail, usernames that are
+              // email addresses).
+              (items.rows[0].geojson.features || []).forEach(f => publicSurvey(f.properties, idMap));
               scrubEmails(items.rows[0].geojson);
               if (req.query.download) {
                     var file = JSON.stringify(items.rows[0].geojson);
@@ -261,7 +268,9 @@ function create(req, res, next) {
         });
 }
 
-function update(req, res, next) {
+
+async function update(req, res, next) {
+    try { if (!(await canEditSurvey(req, res))) return; } catch (err) { return next(err); }
     console.log('vpSurvey.routes.update', req.body);
     service.update(req.params.id, req.body)
         .then((item) => {res.json(item);})
@@ -275,9 +284,13 @@ function update(req, res, next) {
         });
 }
 
+// DELETE /survey/:id — admin only.
 function _delete(req, res, next) {
-    service.delete(req.params.id)
-        .then(() => res.json({}))
+    if (!requireAdmin(req, res, 'delete surveys')) return;
+    let id = parseInt(req.params.id);
+    if (!id) return res.status(400).json({ message: 'invalid survey id' });
+    service.deleteSurvey(id)
+        .then(r => r.surveysDeleted ? res.json(r) : res.sendStatus(404))
         .catch(err => next(err));
 }
 

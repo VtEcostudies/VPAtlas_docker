@@ -1906,7 +1906,10 @@
                 // is the uploader (always us for app uploads), visitObserverUserId
                 // is the observer (also us — the app doesn't support
                 // submitting on behalf of another user; S123 import does).
-                if (user && user.id != null) {
+                // New visits only: an edit keeps the visit's original
+                // owner — an admin correcting someone's visit mustn't take
+                // it over (the server enforces this too).
+                if (!isEdit && user && user.id != null) {
                     body.visitUserId = user.id;
                     body.visitObserverUserId = user.id;
                 }

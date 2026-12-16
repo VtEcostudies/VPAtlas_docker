@@ -83,7 +83,12 @@
             <a class="home-button" href="/explore/" title="Home"><i class="fa fa-house"></i></a>
             <button class="exit-button" onclick="history.back()" title="Back">&times;</button>
             <h3 class="header-name light-foreground detail-title" id="page_title">Survey Detail</h3>
-            <button id="btn_edit" class="action-button" style="display:none;">Edit Survey</button>
+            <div class="detail-actions">
+                <button id="btn_edit" class="action-button" style="display:none;">Edit Survey</button>
+                <button id="btn_delete" class="action-button" style="display:none; color:var(--danger-color); border-color:var(--danger-color);">Delete</button>
+                <button class="action-overflow-btn" id="action_menu_btn" style="display:none;"><i class="fa fa-ellipsis-v"></i></button>
+                <div class="action-overflow-panel" id="action_menu_panel"></div>
+            </div>
             <div id="profile_container" style="margin-left:auto;"></div>
         </div>
     </header>
@@ -118,7 +123,8 @@
     <script src="/js/esri-leaflet_3.0.12.js"></script>
 
     <script type="module">
-        import { fetchFieldSurveyById, fetchSurveyPhotos } from '/js/api.js';
+        import { fetchFieldSurveyById, fetchSurveyPhotos, deleteSurveyById } from '/js/api.js';
+        import { confirmAndDelete } from '/js/record_delete.js';
         import { formatDate } from './js/utils.js';
         import { createMap, addPoolMarker } from '/js/map_common.js';
         import { getUser } from '/js/auth.js';
@@ -133,6 +139,27 @@
 
         const params = new URLSearchParams(window.location.search);
         const surveyId = params.get('surveyId');
+
+        // Phone action menu (same pattern as pool/visit pages). The ⋮ button
+        // stays hidden when there's nothing to put in it; otherwise the
+        // .action-overflow-btn CSS shows it ≤900px only.
+        function initOverflowMenu(items) {
+            let btn = document.getElementById('action_menu_btn');
+            let panel = document.getElementById('action_menu_panel');
+            if (!btn || !panel || !items.length) return;
+            btn.style.display = '';
+            items.forEach(item => {
+                let el = document.createElement('button');
+                el.className = 'action-button';
+                el.textContent = item.label;
+                el.addEventListener('click', () => { panel.classList.remove('show'); item.action(); });
+                panel.appendChild(el);
+            });
+            btn.addEventListener('click', (e) => { e.stopPropagation(); panel.classList.toggle('show'); });
+            document.addEventListener('click', (e) => {
+                if (!e.target.closest('#action_menu_panel') && !e.target.closest('#action_menu_btn')) panel.classList.remove('show');
+            });
+        }
         let surveyMap = null;
 
         // Mobile tab switching
@@ -284,17 +311,36 @@
                         map.setView([lat, lng], 16));
                 }
 
-                // Edit button — owner only (not even admins can edit others' surveys)
+                // Edit — owner only (not even admins can edit others'
+                // surveys). Delete — admins only. Desktop shows buttons;
+                // phones get the same actions in the ⋮ menu (detail-actions
+                // buttons are hidden ≤900px, see explore/css/common.css).
                 let user = await getUser();
                 if (user) {
                     let isOwner = (user.id && user.id === s.surveyUserId)
                         || user.email === s.surveyUserEmail;
+                    let isAdmin = user.userrole === 'admin';
+                    let menuItems = [];
                     if (isOwner) {
+                        let editUrl = `/survey/survey_create.html?surveyId=${surveyId}`;
                         let btn = document.getElementById('btn_edit');
                         btn.style.display = 'inline-block';
-                        btn.addEventListener('click', () =>
-                            window.location.href = `/survey/survey_create.html?surveyId=${surveyId}`);
+                        btn.addEventListener('click', () => window.location.href = editUrl);
+                        menuItems.push({ label: 'Edit Survey', action: () => window.location.href = editUrl });
                     }
+                    if (isAdmin) {
+                        let doDelete = () => confirmAndDelete({
+                            confirmText: `Permanently delete this monitoring survey (#${surveyId}) of pool ${s.surveyPoolId}, `
+                                + `with its observer counts and photos?\n\nThis can't be undone.`,
+                            run: () => deleteSurveyById(surveyId),
+                            onDone: () => window.location.href = `/explore/pool_view.html?poolId=${encodeURIComponent(s.surveyPoolId)}`
+                        });
+                        let delBtn = document.getElementById('btn_delete');
+                        delBtn.style.display = 'inline-block';
+                        delBtn.addEventListener('click', doDelete);
+                        menuItems.push({ label: 'Delete Survey', action: doDelete });
+                    }
+                    initOverflowMenu(menuItems);
                 }
 
             } catch(err) {
@@ -402,14 +448,23 @@
             let html = `<table class="egg-table">
                 <thead><tr><th>Observer</th><th>Start</th><th>Stop</th><th>WOFR</th><th>SPSA</th><th>JESA</th><th>BLSA</th></tr></thead><tbody>`;
 
+            // A count can be null = not recorded (NA, migration 030). Show it
+            // as "–", not 0, and average each species over the observers who
+            // actually recorded it.
+            const SPECIES = ['WOFR', 'SPSA', 'JESA', 'BLSA'];
             let totals = { WOFR: 0, SPSA: 0, JESA: 0, BLSA: 0 };
+            let counted = { WOFR: 0, SPSA: 0, JESA: 0, BLSA: 0 };
+            const show = v => v == null ? '–' : v;
 
             amphib.forEach((o, i) => {
-                let wofr = o[`${prefix}WOFR`] || 0;
-                let spsa = o[`${prefix}SPSA`] || 0;
-                let jesa = o[`${prefix}JESA`] || 0;
-                let blsa = o[`${prefix}BLSA`] || 0;
-                totals.WOFR += wofr; totals.SPSA += spsa; totals.JESA += jesa; totals.BLSA += blsa;
+                SPECIES.forEach(sp => {
+                    let v = o[`${prefix}${sp}`];
+                    if (v != null) { totals[sp] += Number(v); counted[sp]++; }
+                });
+                let wofr = show(o[`${prefix}WOFR`]);
+                let spsa = show(o[`${prefix}SPSA`]);
+                let jesa = show(o[`${prefix}JESA`]);
+                let blsa = show(o[`${prefix}BLSA`]);
 
                 let start = o[`${prefix}Start`] || '';
                 let stop = o[`${prefix}Stop`] || '';
@@ -424,11 +479,10 @@
             });
 
             if (amphib.length > 1) {
-                let n = amphib.length;
-                let fmt = v => (v / n).toFixed(1).replace(/\.0$/, '');
+                let fmt = sp => counted[sp] ? (totals[sp] / counted[sp]).toFixed(1).replace(/\.0$/, '') : '–';
                 html += `<tr class="total-row">
                     <td>Mean</td><td></td><td></td>
-                    <td>${fmt(totals.WOFR)}</td><td>${fmt(totals.SPSA)}</td><td>${fmt(totals.JESA)}</td><td>${fmt(totals.BLSA)}</td>
+                    <td>${fmt('WOFR')}</td><td>${fmt('SPSA')}</td><td>${fmt('JESA')}</td><td>${fmt('BLSA')}</td>
                 </tr>`;
             }
 

@@ -3,7 +3,8 @@ const router = express.Router();
 const service = require('./vpReview.service');
 const routes = require('../_helpers/routes');
 const convert = require('json-2-csv');
-const { scrubEmails } = require('../_helpers/scrub');
+const { scrubEmails, scrubPublicRow } = require('../_helpers/scrub');
+const { requireAdmin } = require('../_helpers/authz');
 
 // routes NOTE: routes with names for same method (ie. GET) must be above routes
 // for things like /:id, or they are missed/skipped.
@@ -51,6 +52,10 @@ function getCsv(req, res, next) {
     service.getAll(req.query)
         .then(items => {
             if (items.rows) {
+                // Public endpoint: the review query joins the visit, so it
+                // carries the visit's landowner details. Drop those and
+                // every email.
+                items.rows.forEach(scrubPublicRow);
                 convert.json2csv(items.rows, (err, csv) => {
                     if (err) return next(err);
                     if (req.query.download) {
@@ -60,7 +65,7 @@ function getCsv(req, res, next) {
                     } else {
                         res.send(csv);
                     }
-                });
+                }, { emptyFieldValue: '' });
             } else { res.json(items); }
         })
         .catch(err => next(err));
@@ -93,7 +98,10 @@ function getGeoJson(req, res, next) {
         .catch(err => next(err));
 }
 
+// Reviews are an admin task (the review form lives under /admin/), so
+// creating, editing and deleting them is admin-only here as well.
 function create(req, res, next) {
+    if (!requireAdmin(req, res, 'add reviews')) return;
     console.log(`create req.body:`);
     console.dir(req.body);
     service.create(req.body)
@@ -109,6 +117,7 @@ function create(req, res, next) {
 }
 
 function update(req, res, next) {
+    if (!requireAdmin(req, res, 'edit reviews')) return;
     console.log('vpReview.routes.update', req.body);
     service.update(req.params.id, req.body)
         .then((item) => {res.json(item);})
@@ -123,6 +132,7 @@ function update(req, res, next) {
 }
 
 function _delete(req, res, next) {
+    if (!requireAdmin(req, res, 'delete reviews')) return;
     service.delete(req.params.id)
         .then(() => res.json({}))
         .catch(err => next(err));

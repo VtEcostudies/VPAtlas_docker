@@ -88,6 +88,7 @@
                 <button id="btn_find_pool" class="action-button">Find Pool</button>
                 <button id="btn_add_visit" class="action-button">+ Atlas Visit</button>
                 <button id="btn_add_survey" class="action-button" style="display:none;">+ Monitoring Survey</button>
+                <button id="btn_delete" class="action-button" style="display:none; color:var(--danger-color); border-color:var(--danger-color);">Delete</button>
                 <button class="action-overflow-btn" id="action_menu_btn"><i class="fa fa-ellipsis-v"></i></button>
                 <div class="action-overflow-panel" id="action_menu_panel"></div>
             </div>
@@ -166,7 +167,8 @@
     </script>
 
     <script type="module">
-        import { fetchMappedPoolById, fetchVisitsByPool, fetchVisitPhotos, fetchSurveysByPool, fetchReviews } from '/js/api.js';
+        import { fetchMappedPoolById, fetchVisitsByPool, fetchVisitPhotos, fetchSurveysByPool, fetchReviews, deleteMappedPool } from '/js/api.js';
+        import { confirmAndDelete } from '/js/record_delete.js';
         import { getPoolById, getVisitsByPoolId, getSurveysByPoolId } from '/js/pool_data_cache.js';
         import { prefetchParcelsNear, getCachedParcels } from '/js/parcels.js';
         import { formatDate } from './js/utils.js';
@@ -313,6 +315,19 @@
             }
             if (isAdmin) {
                 menuItems.unshift({ label: 'Edit Pool', action: () => window.location.href = `pool_create.html?poolId=${poolId}` });
+                // Delete Pool — admin only. The server refuses while the
+                // pool still has visits, surveys or reviews, and says which.
+                let doDelete = () => confirmAndDelete({
+                    confirmText: `Permanently delete pool ${poolId}?\n\n`
+                        + `A pool can only be deleted once it has no visits, surveys or reviews. `
+                        + `To keep its history, set its status to Duplicate or Eliminated instead.\n\nThis can't be undone.`,
+                    run: () => deleteMappedPool(poolId),
+                    onDone: () => window.location.href = '/explore/'
+                });
+                let delBtn = document.getElementById('btn_delete');
+                delBtn.style.display = 'inline-block';
+                delBtn.addEventListener('click', doDelete);
+                menuItems.push({ label: 'Delete Pool', action: doDelete });
             }
             menuItems.push({ label: 'System Info', action: () => window.location.href = '/explore/system.html' });
             initOverflowMenu('action_menu_btn', 'action_menu_panel', menuItems);

@@ -19,7 +19,8 @@ module.exports = {
     getShapeFile,
     create,
     update,
-    delete: _delete
+    delete: _delete,
+    getDeleteBlockers
 };
 
 //file scope list of vpmapped table columns retrieved on app startup (see 'getColumns()' below)
@@ -296,11 +297,25 @@ async function create(body) {
 async function update(id, body) {
     console.log(`vpMapped.service.update | before pgUtil.parseColumns`, staticColumns);
     var queryColumns = pgUtil.parseColumns(body, 2, [id], staticColumns);
-    text = `update vpmapped set (${queryColumns.named}) = (${queryColumns.numbered}) where "mappedPoolId"=$1 returning "mappedPoolId"`;
+    text = `update vpmapped set (${queryColumns.named}) = ROW(${queryColumns.numbered}) where "mappedPoolId"=$1 returning "mappedPoolId"`;
     console.log(text, queryColumns.values);
     return await query(text, queryColumns.values);
 }
 
 async function _delete(id) {
     return await query(`delete from vpmapped where "mappedPoolId"=$1;`, [id]);
+}
+
+// What still points at a pool. vpvisit / vpsurvey / vpreview reference
+// vpmapped with no ON DELETE, so a pool with any of them can't be deleted
+// (and an admin shouldn't wipe field data by deleting a pool anyway).
+// NULL means the pool doesn't exist.
+async function getDeleteBlockers(id) {
+    const res = await query(`
+        SELECT "mappedPoolId",
+          (SELECT COUNT(*) FROM vpvisit  WHERE "visitPoolId"  = m."mappedPoolId")::int AS visits,
+          (SELECT COUNT(*) FROM vpsurvey WHERE "surveyPoolId" = m."mappedPoolId")::int AS surveys,
+          (SELECT COUNT(*) FROM vpreview WHERE "reviewPoolId" = m."mappedPoolId")::int AS reviews
+        FROM vpmapped m WHERE "mappedPoolId" = $1`, [id]);
+    return res.rowCount ? res.rows[0] : null;
 }

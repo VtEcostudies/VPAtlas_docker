@@ -622,6 +622,13 @@ export function zoomToPool(poolId) {
     }
 }
 
+// True when the pool has a marker currently drawn on the map (not hidden by
+// the status / survey-level toggles or the client-side filters).
+export function isPoolOnMap(poolId) {
+    let m = markers[poolId];
+    return !!(m && poolLayer && poolLayer.hasLayer(m));
+}
+
 export function zoomToState() {
     if (map) map.fitBounds(stateBounds, statePadding);
 }

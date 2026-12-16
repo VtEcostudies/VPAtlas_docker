@@ -19,12 +19,14 @@ export var filters = {
     dataType: 'All',                        // primary pool data filter
     poolIdSearch: '',                       // pool ID — matched per poolIdExact
     poolIdExact: false,                     // true → exact equality match (set when user picks from typeahead suggestions); false → substring/ILIKE (free-text)
+    poolIdZoomOnly: true,                   // true → picking a pool zooms to it and keeps neighbours visible; false → filter to the matching pool(s)
     townNames: [],                          // multi-select town names
     countyNames: [],                        // multi-select county names
     poolStatuses: [...DEFAULT_STATUSES],    // status checkboxes
     hasIndicator: false,                    // require an indicator species
     nearMeKm: 0,                            // 0 = off; otherwise client-side radius filter (km)
     nearMeOrigin: null,                     // { lat, lng } — origin captured when toggle activates
+    userName: '',                           // admin-only: pools a given user mapped/visited/monitored ('' = off)
     showFilters: false,                    // filter bar visibility
     page: 1,
     map_layers: { towns: false, counties: false, pools: true, baseLayer: 'Street Map' }
@@ -48,6 +50,7 @@ export function putUserState(fromUser=1, updates={}) {
         params.set('nearMeKm', String(filters.nearMeKm));
         params.set('nearMeOrigin', `${filters.nearMeOrigin.lat.toFixed(6)},${filters.nearMeOrigin.lng.toFixed(6)}`);
     }
+    if (activeUserFilter()) params.set('user', filters.userName);
 
     var href = window.location.origin + window.location.pathname;
     var paramStr = params.toString();
@@ -75,6 +78,7 @@ export function loadFromUrl() {
             filters.nearMeOrigin = { lat: parts[0], lng: parts[1] };
         }
     }
+    if (p.get('user')) filters.userName = p.get('user');
     return filters;
 }
 
@@ -119,6 +123,37 @@ export function buildSearchTerm() {
     return parts.join('&') || false;
 }
 
+// Users linked to a (deduplicated) pool row. pool_list.js's dedupe
+// collects every joined row's user into _userIds / _userNames — a pool
+// with visits by several people has several. Rows cached by an older
+// dedupe lack those arrays; fall back to the single-row columns (first
+// visit only) rather than forcing a /pools refetch.
+export function poolUserIds(r) {
+    if (Array.isArray(r._userIds)) return r._userIds;
+    return [r.mappedUserId, r.visitUserId, r.surveyUserId].filter(v => v != null);
+}
+export function poolUserNames(r) {
+    if (Array.isArray(r._userNames)) return r._userNames;
+    return [r.mappedUserName, r.visitUserName, r.visitObserverUserName, r.surveyUserName].filter(Boolean);
+}
+
+// Admin-only "Filter by user" (explore menu). The page enables it once it
+// knows the signed-in user is an admin; otherwise a userName restored from
+// storage or a shared ?user= URL is ignored.
+var userFilterEnabled = false;
+export function setUserFilterEnabled(on) { userFilterEnabled = !!on; }
+export function activeUserFilter() {
+    return (userFilterEnabled && filters.userName) ? filters.userName : '';
+}
+
+// Keep pools the active user filter's user mapped, visited (as submitter
+// or observer), or monitored. Case-insensitive exact match.
+export function filterRowsByUserName(rows) {
+    let name = activeUserFilter().trim().toLowerCase();
+    if (!name) return rows;
+    return rows.filter(r => poolUserNames(r).some(u => String(u).toLowerCase() === name));
+}
+
 // Client-side filter for data type (applied after API returns rows)
 // The overview query includes userId columns — match on integer IDs, not names.
 // `userInfo` can be a username string (legacy) or { id, username, ... } object.
@@ -136,12 +171,11 @@ export function filterRowsByDataType(rows, userInfo=null) {
             return rows.filter(r => {
                 // Prefer integer userId matching (reliable)
                 if (userId) {
-                    if (r.visitUserId === userId || r.mappedUserId === userId || r.surveyUserId === userId) return true;
+                    if (poolUserIds(r).some(id => Number(id) === Number(userId))) return true;
                 }
                 // Fallback to string matching for legacy rows without userId
                 if (username) {
-                    if (r.mappedUserName === username || r.visitUserName === username ||
-                        r.visitObserverUserName === username || r.surveyUserName === username) return true;
+                    if (poolUserNames(r).includes(username)) return true;
                 }
                 return false;
             });

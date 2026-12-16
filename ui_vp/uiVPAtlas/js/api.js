@@ -144,6 +144,8 @@ export async function fetchMappedPoolGeoJson(searchTerm) { return fetchApiRoute(
 export async function fetchMappedPoolStats(searchTerm) { return fetchApiRoute('pools/mapped/stats', searchTerm); }
 export async function createMappedPool(body) { return postApiRoute('pools/mapped', body); }
 export async function updateMappedPool(id, body) { return putApiRoute(`pools/mapped/${id}`, body); }
+// Admin only; refused (409) while the pool still has visits, surveys or reviews.
+export async function deleteMappedPool(id) { return deleteApiRoute(`pools/mapped/${encodeURIComponent(id)}`); }
 
 // =============================================================================
 // POOL VISITS
@@ -189,6 +191,8 @@ export async function fetchSurveyObservers() { return fetchApiRoute('survey/obse
 export async function fetchSurveyGeoJson(searchTerm) { return fetchApiRoute('survey/geojson', searchTerm); }
 export async function createSurvey(body) { return postApiRoute('survey', body); }
 export async function updateSurvey(id, body) { return putApiRoute(`survey/${id}`, body); }
+// Admin only.
+export async function deleteSurveyById(id) { return deleteApiRoute(`survey/${id}`); }
 // Field survey endpoints — explicit parent + child inserts (no JSON triggers)
 export async function fetchFieldSurveyById(id) { return fetchApiRoute(`survey/field/${id}`); }
 export async function createFieldSurvey(body) { return postApiRoute('survey/field', body); }
@@ -234,3 +238,24 @@ export async function fetchTracks(searchTerm) { return fetchApiRoute('tracks', s
 export async function fetchTrackById(id) { return fetchApiRoute(`tracks/${id}`); }
 export async function createTrack(body) { return postApiRoute('tracks', body); }
 export async function deleteTrack(id) { return deleteApiRoute(`tracks/${id}`); }
+
+// =============================================================================
+// My data ("Download My Data" in the explore menu). Signed-in only: the API
+// returns the caller's own records, never anyone else's.
+// =============================================================================
+export async function fetchMyDataSummary() { return fetchApiRoute('mydata/summary'); }
+
+// The ZIP of the caller's records, as a Blob. Throws { status, message }
+// on a non-200 so the dialog can tell "signed out" from "no network".
+export async function fetchMyDataZip() {
+    let url = `${config.api.fqdn}/mydata/zip`;
+    let header = await authHeader();
+    delete header['Content-Type'];
+    let res = await fetch(url, { method: 'GET', headers: header, cache: 'no-store' });
+    if (!res.ok) {
+        let message = `${res.status} ${res.statusText}`;
+        try { message = (await res.json()).message || message; } catch (_) {}
+        throw { status: res.status, message };
+    }
+    return await res.blob();
+}

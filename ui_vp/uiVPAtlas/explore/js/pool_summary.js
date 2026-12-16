@@ -13,9 +13,9 @@ import { fetchMappedPoolById, fetchMappedPoolStats, fetchVisitsByPool, fetchVisi
 import { getPoolById, getVisitsByPoolId, getSurveysByPoolId } from '/js/pool_data_cache.js';
 import { isOnline } from '/js/net_status.js';
 import { getUser } from '/js/auth.js';
-import { formatDate } from './utils.js';
+import { formatDate, escapeHtml } from './utils.js';
 import { getLocalVisitCount } from '/survey/js/visit_queue_ui.js';
-import { filters, getCurrentScope } from './url_state.js';
+import { filters, getCurrentScope, activeUserFilter } from './url_state.js';
 import { getMapFilters } from './map.js';
 import { prefetchParcelsNear, getParcelBySPAN, getCachedParcels } from '/js/parcels.js';
 import { openPhotoLightbox } from '/js/photo_lightbox.js';
@@ -44,6 +44,8 @@ export async function showScopeSummary(poolRows) {
         default: scopeLabel = 'Vermont';
     }
     let dataLabel = dataType !== 'All' ? ` — ${dataType}` : '';
+    let userName = activeUserFilter();
+    if (userName) dataLabel += ` — ${escapeHtml(userName)}`;
 
     if (summaryTitle) {
         summaryTitle.innerHTML = `<h5>${scopeLabel}${dataLabel}</h5>`;
@@ -63,7 +65,7 @@ export async function showScopeSummary(poolRows) {
     }
 
     // If state-level "All" view, also show global stats from the API
-    if (scope.type === 'state' && dataType === 'All') {
+    if (scope.type === 'state' && dataType === 'All' && !userName) {
         try {
             let stats = await fetchMappedPoolStats();
             if (stats.rows && stats.rows[0]) {
@@ -189,6 +191,9 @@ function describeCurrentView(scope, dataType, rows) {
     parts.push('pools');
     parts.push(geoDesc);
     if (suffix) parts.push(suffix);
+    // Admin "Filter by user" narrows on top of everything above.
+    let userName = activeUserFilter();
+    if (userName) parts.push(`${suffix ? 'and ' : ''}linked to user ${escapeHtml(userName)}`);
 
     return parts.join(' ');
 }

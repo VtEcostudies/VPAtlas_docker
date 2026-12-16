@@ -47,6 +47,13 @@ export function formatDateTime(dateStr) {
     return d.toLocaleString();
 }
 
+// Escape text for interpolation into innerHTML (text or quoted attribute).
+export function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[c]);
+}
+
 // UUID generation
 export function getUuid() {
     return crypto.randomUUID ? crypto.randomUUID() :

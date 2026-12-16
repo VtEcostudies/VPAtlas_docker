@@ -54,6 +54,9 @@ try {
   app.use('/parcel', require('./vcgiMapData/vcgiParcel.routes'));
   app.use('/tracks', require('./vpTrack/vpTrack.routes'));
   app.use('/utils', require('./vpUtil/vpUtils.routes'));
+  // The caller's own records ("Download My Data"). Auth required: not in
+  // jwt.js's public list.
+  app.use('/mydata', require('./vpMyData/vpMyData.routes'));
 
   // Data definitions for the public feature endpoints: JSON Schema, the DBF
   // field mapping, an esriFieldType list, an OpenAPI document and a Swagger UI

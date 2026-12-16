@@ -21,6 +21,7 @@ module.exports = {
     getGeoJson,
     getShapeFile,
     getDeleteEligibility,
+    deleteWithReviews,
     create,
     update,
     delete: _delete
@@ -402,7 +403,7 @@ async function update(id, body) {
     // sole writer: NULL means "never user-edited since baseline", which is
     // what the Review filter keys off. Appended as a plain assignment after
     // the tuple SET; Postgres allows mixing the two forms.
-    text = `update vpvisit set (${queryColumns.named}) = (${queryColumns.numbered}), "lastEditedAt" = now() where "visitId"=$1 returning "visitId"`;
+    text = `update vpvisit set (${queryColumns.named}) = ROW(${queryColumns.numbered}), "lastEditedAt" = now() where "visitId"=$1 returning "visitId"`;
     console.log(text, queryColumns.values);
     return await query(text, queryColumns.values);
 }
@@ -412,15 +413,28 @@ async function _delete(id) {
 }
 
 // Returns the ownership / review-status fields needed to decide whether the
-// caller is allowed to delete a given visit. NULL row means visit not found;
-// the route layer turns that into a 404. `isReviewed` is computed via EXISTS
-// on vpreview so we don't have to materialise a JOIN.
+// caller is allowed to edit or delete a given visit. NULL row means visit
+// not found; the route layer turns that into a 404. `isReviewed` /
+// `reviewCount` come from vpreview so we don't have to materialise a JOIN.
 async function getDeleteEligibility(id) {
     const sql = `
         SELECT "visitId", "visitUserId", "visitObserverUserId",
+               "visitUserName", "visitObserverUserName",
+               (SELECT COUNT(*) FROM vpreview WHERE "reviewVisitId" = v."visitId")::int AS "reviewCount",
                EXISTS (SELECT 1 FROM vpreview WHERE "reviewVisitId" = v."visitId") AS "isReviewed"
         FROM vpvisit v
         WHERE "visitId" = $1`;
     const res = await query(sql, [id]);
     return res.rowCount ? res.rows[0] : null;
+}
+
+// Admin delete: a reviewed visit can't be deleted on its own (vpreview's
+// FK to vpvisit has no ON DELETE), so remove its reviews in the same
+// transaction. Photos cascade.
+async function deleteWithReviews(id) {
+    return db.pgpDb.tx(async t => {
+        const reviews = await t.result(`DELETE FROM vpreview WHERE "reviewVisitId"=$1`, [id]);
+        const visits = await t.result(`DELETE FROM vpvisit WHERE "visitId"=$1`, [id]);
+        return { visitId: Number(id), visitsDeleted: visits.rowCount, reviewsDeleted: reviews.rowCount };
+    });
 }

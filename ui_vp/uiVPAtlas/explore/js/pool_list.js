@@ -386,6 +386,23 @@ function deduplicateByPoolId(rows) {
             }
         }
 
+        // Every user linked to the pool across its joined rows — the
+        // mapper, each visit's submitter and observer, each survey's
+        // user. Feeds "Mine" and the admin "Filter by user" (url_state.js
+        // poolUserIds / poolUserNames). Without this only the FIRST joined
+        // row's visit user survived the merge, so a pool visited by
+        // several people only matched the first.
+        function collectUsers(target, r) {
+            let ids = target._userIds || (target._userIds = []);
+            for (let id of [r.mappedUserId, r.visitUserId, r.surveyUserId]) {
+                if (id != null && !ids.includes(id)) ids.push(id);
+            }
+            let names = target._userNames || (target._userNames = []);
+            for (let n of [r.mappedUserName, r.visitUserName, r.visitObserverUserName, r.surveyUserName]) {
+                if (n && !names.includes(n)) names.push(n);
+            }
+        }
+
         if (!existing) {
             // Clone and init tracking fields
             let seed = {
@@ -405,6 +422,7 @@ function deduplicateByPoolId(rows) {
                 _visitMap: {},
             };
             rollupVisit(seed, row);
+            collectUsers(seed, row);
             poolMap.set(pid, seed);
         } else {
             // Merge: mark if any joined row has a visit/survey/review
@@ -421,6 +439,7 @@ function deduplicateByPoolId(rows) {
             existing._maxReviewUpdatedAt = maxTs(existing._maxReviewUpdatedAt, row.reviewUpdatedAt);
             existing._maxReviewQADate    = maxTs(existing._maxReviewQADate,    row.reviewQADate);
             rollupVisit(existing, row);
+            collectUsers(existing, row);
         }
     }
     // Replace visitId/surveyId/reviewId with merged booleans for filterRowsByDataType

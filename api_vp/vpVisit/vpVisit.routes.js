@@ -10,7 +10,8 @@ const photoSvc = require('./vpVisitPhoto.service');
 const multer = require('multer');
 const upFile = multer({ dest: 'vpvisit/uploads/' });
 const upPhoto = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
-const { scrubEmails } = require('../_helpers/scrub');
+const { scrubEmails, scrubPublicRow } = require('../_helpers/scrub');
+const { caller, adminOnly, sameName } = require('../_helpers/authz');
 const fs = require('fs');
 
 // routes NOTE: routes with names for same method (ie. GET) must be above routes
@@ -30,16 +31,17 @@ router.get('/s123/attachments', getS123attachments);
 router.get('/s123/services', getS123Services);
 router.get('/s123/uploads', getS123Uploads);
 router.get('/:id/photos', getPhotos);
-router.post('/:id/photos', upPhoto.array('photos', 20), uploadPhotos);
+router.post('/:id/photos', canAddPhotos, upPhoto.array('photos', 20), uploadPhotos);
 router.get('/:id', getById);
 router.get('/pool/:poolId', getByPoolId);
 //router.get('/upload/history', getUploadHistory);
-router.post('/s123', postS123);
-router.post('/s123/attachments', postS123Attachments);
-router.post('/s123/all', postS123All);
+// Survey123 imports and bulk CSV uploads are admin tools (admin/s123_*.html).
+router.post('/s123', adminOnly('run Survey123 imports'), postS123);
+router.post('/s123/attachments', adminOnly('run Survey123 imports'), postS123Attachments);
+router.post('/s123/all', adminOnly('run Survey123 imports'), postS123All);
 router.post('/new', createPoolAndVisit);
 router.post('/', create);
-router.post('/upload', upFile.single('visitUploadFile'), upload);
+router.post('/upload', adminOnly('bulk-upload visits'), upFile.single('visitUploadFile'), upload);
 router.put('/:id', update);
 router.delete('/:id', _delete);
 
@@ -155,8 +157,12 @@ function getCsv(req, res, next) {
     service.getCsv(req.query)
         .then(items => {
             if (items.rows) {
+              // Public endpoint: drop landowner contact details (the
+              // visitLandowner JSONB plus vpmapped's landowner columns) and
+              // every email, same as the GeoJSON. Blank cells, not "null".
+              items.rows.forEach(scrubPublicRow);
               convert.json2csv(items.rows, (err, csv) => {
-                if (err) next(err);
+                if (err) return next(err);
                 if (req.query.download) {
                       var file = csv;
                       res.setHeader('Content-disposition', 'attachment; filename=vp_visit.csv');
@@ -165,7 +171,7 @@ function getCsv(req, res, next) {
                 } else {
                   res.send(csv);
                 }
-              });
+              }, { emptyFieldValue: '' });
             }
             else {res.json(items);}
         })
@@ -290,38 +296,78 @@ function create(req, res, next) {
         });
 }
 
-function update(req, res, next) {
-    injectAuthUserId(req.body, req.user);
-    console.log('vpVisit.routes.update', req.body);
-    service.update(req.params.id, req.body)
-        .then((item) => res.json(item))
-        .catch(err => {
-            console.log('vpVisit.routes.update | error: ' , err);
-            if (err.code == 23505 && err.constraint == 'vpvisit_pkey') {
-                err.name = 'UniquenessConstraintViolation';
-                err.message = `Visit ID '${req.body.visitId}' is already taken. Please choose a different Visit ID.`;
-            }
-            next(err);
-        });
+// Owner of a visit: its uploader or observer, by account id or (for
+// legacy rows imported before user ids were stored) by username.
+function isVisitOwner(row, c) {
+    if (!row || !c) return false;
+    return row.visitUserId === c.id || row.visitObserverUserId === c.id
+        || sameName(row.visitUserName, c.username) || sameName(row.visitObserverUserName, c.username);
 }
 
-// DELETE /pools/visit/:id — gated to admin OR (owner AND not yet reviewed).
+// POST /pools/visit/:id/photos — the visit's owner, or an admin (who may
+// be editing someone else's visit). Runs before multer reads the files.
+async function canAddPhotos(req, res, next) {
+    try {
+        const c = caller(req);
+        if (!c) return res.status(401).json({ name: 'UnauthorizedError', message: 'Sign in to add photos.' });
+        const id = /^\d+$/.test(req.params.id) ? req.params.id : null;
+        const row = id && await service.getDeleteEligibility(id);
+        if (!row) return res.status(404).json({ name: 'NotFoundError', message: `Visit ${req.params.id} not found.` });
+        if (!c.isAdmin && !isVisitOwner(row, c)) {
+            return res.status(403).json({ name: 'ForbiddenError', message: "You can only add photos to your own visits." });
+        }
+        next();
+    } catch (err) { next(err); }
+}
+
+// PUT /pools/visit/:id — the visit's owner, or an admin.
 //
-// req.user is the decoded JWT payload {sub, role, iat} (express-jwt 6.x
-// overwrites whatever isRevoked sets — see vpTrack.routes.js for the same
-// dance). req.dbUser is the looked-up vpuser row. Either is fine for the
-// owner match; we accept whichever has an id.
+// An edit never changes who the visit belongs to. The visit form stamps
+// the signed-in user's id into visitUserId / visitObserverUserId on every
+// save, which would hand an admin-edited visit to the admin; those two
+// fields are dropped here. Exception: a legacy visit with no user id
+// that its owner (matched by username) edits gets linked to them.
+async function update(req, res, next) {
+    try {
+        let c = caller(req);
+        if (!c) return res.status(401).json({ name: 'UnauthorizedError', message: 'Sign in to edit a visit.' });
+        let row = await service.getDeleteEligibility(parseInt(req.params.id));
+        if (!row) return res.sendStatus(404);
+        let owner = isVisitOwner(row, c);
+        if (!owner && !c.isAdmin) {
+            return res.status(403).json({ name: 'ForbiddenError', message: 'You can only edit visits you submitted.' });
+        }
+        delete req.body.visitUserId;
+        delete req.body.visitObserverUserId;
+        if (owner) {
+            if (row.visitUserId == null && sameName(row.visitUserName, c.username)) req.body.visitUserId = c.id;
+            if (row.visitObserverUserId == null && sameName(row.visitObserverUserName, c.username)) req.body.visitObserverUserId = c.id;
+        }
+        console.log('vpVisit.routes.update', req.body);
+        let item = await service.update(req.params.id, req.body);
+        res.json(item);
+    } catch (err) {
+        console.log('vpVisit.routes.update | error: ' , err);
+        if (err.code == 23505 && err.constraint == 'vpvisit_pkey') {
+            err.name = 'UniquenessConstraintViolation';
+            err.message = `Visit ID '${req.body.visitId}' is already taken. Please choose a different Visit ID.`;
+        }
+        next(err);
+    }
+}
+
+// DELETE /pools/visit/:id — admin, or the owner while the visit is unreviewed.
+//
+// An admin can delete a reviewed visit: its reviews go with it, in one
+// transaction (vpreview's FK to vpvisit has no ON DELETE, so a plain
+// delete fails). The response says how many reviews were removed.
 async function _delete(req, res, next) {
     try {
         let visitId = parseInt(req.params.id);
         if (!visitId) return res.status(400).json({ message: 'invalid visit id' });
 
-        let userId = (req.user && req.user.sub != null) ? Number(req.user.sub)
-                   : (req.dbUser && req.dbUser.id != null) ? Number(req.dbUser.id)
-                   : null;
-        let isAdmin = (req.user && req.user.role === 'admin')
-                   || (req.dbUser && req.dbUser.userrole === 'admin');
-        if (userId == null && !isAdmin) {
+        let c = caller(req);
+        if (!c) {
             return res.status(401).json({
                 name: 'UnauthorizedError',
                 message: 'Sign in to delete a visit.'
@@ -331,9 +377,8 @@ async function _delete(req, res, next) {
         let row = await service.getDeleteEligibility(visitId);
         if (!row) return res.sendStatus(404);
 
-        let isOwner = userId != null && (row.visitUserId === userId || row.visitObserverUserId === userId);
-        if (!isAdmin) {
-            if (!isOwner) {
+        if (!c.isAdmin) {
+            if (!isVisitOwner(row, c)) {
                 return res.status(403).json({
                     name: 'ForbiddenError',
                     message: 'You can only delete visits you submitted.'
@@ -347,8 +392,7 @@ async function _delete(req, res, next) {
             }
         }
 
-        await service.delete(visitId);
-        res.json({ visitId });
+        res.json(await service.deleteWithReviews(visitId));
     } catch (err) {
         console.log('vpVisit.routes::_delete error', err && err.message || err);
         next(err);
