@@ -572,12 +572,16 @@ docker exec db_vp psql -U postgres -d vpatlas -q -c \
 section "Cross-Service Integration"
 # =============================================================================
 
-# UI can reach API (config.js has API port configured)
+# UI can reach API: config.js is written at container start from ui_vp's
+# API_PORT (entrypoint.sh), so compare against that, not a fixed number.
+# Local stack: 4010. dev.vpatlas.org: 443 (API behind nginx on HTTPS).
+expected_port=$(docker exec ui_vp printenv API_PORT 2>/dev/null)
+expected_port="${expected_port:-4010}"
 api_port=$(curl -s --max-time 5 "$UI_URL/js/config.js" 2>/dev/null | grep -o "appConfig.api.port = [0-9]*" | head -1 | grep -o '[0-9]*')
-if [ "$api_port" = "4010" ]; then
-    pass "config.js API port is 4010"
+if [ "$api_port" = "$expected_port" ]; then
+    pass "config.js API port is $api_port (ui_vp API_PORT)"
 else
-    fail "config.js API port is '$api_port'" "Expected 4010"
+    fail "config.js API port is '$api_port'" "Expected $expected_port (ui_vp's API_PORT; see ui_vp/entrypoint.sh)"
 fi
 
 # GeoJSON endpoint returns features (used by map)
