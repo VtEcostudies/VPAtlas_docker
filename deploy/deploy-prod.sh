@@ -418,6 +418,11 @@ deploy)
              git pull origin main && \
              $COMPOSE up -d --build"
 
+    # 5b. pg_featureserv reads the ogc.* views' columns only at startup, so a
+    #     migration that rebuilds them isn't served until ogc_vp restarts.
+    #     Seconds of OGC downtime; harmless when nothing changed.
+    ssh_cmd "cd $REMOTE_DIR && $COMPOSE restart ogc_vp" || echo "(ogc_vp restart failed — restart it by hand)"
+
     # 6. Migration log (the migrate container exits 0 on success; surfaces failures)
     echo ""
     echo "=== db_migrate_vp_prod log (most recent run) ==="

@@ -164,9 +164,12 @@ deploy)
     require_remote_checkout
     push_main
     echo "=== Deploying to dev.vpatlas.org ==="
+    # ogc_vp restart: pg_featureserv reads the ogc.* views' columns only at
+    # startup, so a migration that rebuilds them isn't served until then.
     ssh_cmd "set -e; cd $REMOTE_DIR
              git pull --ff-only origin main
-             $COMPOSE up -d --build"
+             $COMPOSE up -d --build
+             $COMPOSE restart ogc_vp"
     show_version "Deployed"
     ;;
 

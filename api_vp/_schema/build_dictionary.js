@@ -318,6 +318,10 @@ async function buildGroup(groupName, spec, domains) {
         if (why) { excluded.push({ name, table: c.table_name, reason: why }); seen.add(name); continue; }
         const t = describeType(c, domains, (measured[c.table_name] || {})[name]);
         if (!t) { excluded.push({ name, table: c.table_name, reason: `unmapped type ${c.data_type}` }); seen.add(name); continue; }
+        if (rules.EMAIL_REDACTED.has(name)) {
+            t.redact = 'email';
+            t.conversion = 'values containing an email address are published as null';
+        }
         seen.add(name);
         fields.push(Object.assign({
             name,

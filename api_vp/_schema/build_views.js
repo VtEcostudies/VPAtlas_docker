@@ -124,7 +124,7 @@ LEFT  JOIN vpreview r ON v."visitId"       = r."reviewVisitId"`;
     out.push(buildView('mapped', 'mapped_pools', mapped.fields, mappedFrom, statusWhere,
         'Canonical publication view for mapped vernal pools. Generated from _schema/mapped.json; do not hand-edit. Feeds /mapped/geojson, /mapped/shapefile and the OGC API - Features collection identically. Excludes landowner PII, contributor identity and internal system identifiers.'));
     out.push(buildView('visit', 'pool_visits', visit.fields, visitFrom, statusWhere,
-        'Canonical publication view for pool visits. Generated from _schema/visit.json; do not hand-edit. Feeds /visit/geojson, /visit/shapefile and the OGC API - Features collection identically. Excludes landowner PII, contributor identity and internal system identifiers.'));
+        'Canonical publication view for pool visits. Generated from _schema/visit.json; do not hand-edit. Feeds /visit/geojson, /visit/shapefile and the OGC API - Features collection identically. Excludes landowner PII, contributor contact details and internal system identifiers; submitter and observer usernames are published with email addresses blanked.'));
 
     process.stdout.write(out.join('\n'));
 }

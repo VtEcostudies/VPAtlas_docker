@@ -101,6 +101,10 @@ function columnExpr(field) {
     if (!alias) throw new Error(`no alias for table ${table}`);
     const ref = `${alias}.${quoted}`;
 
+    // Usernames: some are email addresses, which are never published
+    // (field_rules.js EMAIL_REDACTED).
+    if (field.redact === 'email') return `CASE WHEN ${ref} ~ '@' THEN NULL ELSE ${ref} END`;
+
     if (field.pgType === 'boolean') return `(${ref})::int::smallint`;
     if (String(field.pgType).startsWith('enum:')) return `(${ref})::text`;
     if (VOCABULARIES[field.name] && field.pgType === 'text') return unwrapArrayLiteral(ref);

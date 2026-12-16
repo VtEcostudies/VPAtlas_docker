@@ -2,6 +2,27 @@
 
 Partial day's work; additional changes may land later under a follow-up 2026-12-16 changelog.
 
+## v3.5.397
+
+### Visit export — who submitted each visit
+
+- **The request.** "The VPVisit exports don't include the username of who submitted the visit" (K. Tolan, 2026-09-24). The export could be *filtered* by username but didn't show it.
+- **The change.** The public visit export now has two more fields, in every format: the GeoJSON (`/visit/geojson`), the shapefile, and the OGC map service that ArcGIS layers read.
+  - `visitUserName`: who submitted the visit. Shapefile field `VISUSENAME`.
+  - `visitObserverUserName`: who made the observations, where recorded separately. Blank on most visits. Shapefile field `VISOBUSNAM`.
+- **Email addresses are never published.** Some accounts use an email address as their username, and Survey123 imports wrote emails into both fields, about 8% of visits. Any value containing an email address is published as blank. That's why these fields were left out originally. What's left is the name the app already shows on every public visit page; for older and imported visits that's sometimes a person's full name rather than an account name. [api_vp/_schema/field_rules.js](api_vp/_schema/field_rules.js), [api_vp/_schema/column_expr.js](api_vp/_schema/column_expr.js)
+- **Documented everywhere.** Both fields and the email rule appear on the visit field list (`/schema/visit`), in the API docs (`/docs`), and in the shapefile field list. The OGC service shows the same descriptions. [api_vp/_schema/visit.json](api_vp/_schema/visit.json)
+- **For ArcGIS layers built on the visit export.** The 108 existing fields are unchanged. The two new ones appear when a layer is next refreshed from the export.
+- **Server.** Migration 031 rebuilds the published visit view with the two fields. The deploy scripts now restart the OGC service after every deploy, because it only reads view definitions when it starts; without the restart it would keep serving the old field list. [db_migrate/migrations/031_publish_visit_usernames.sql](db_migrate/migrations/031_publish_visit_usernames.sql), [deploy/deploy-dev.sh](deploy/deploy-dev.sh), [deploy/deploy-prod.sh](deploy/deploy-prod.sh)
+
+### Testing
+
+- [test_stack.sh](test_stack.sh) checks that `/visit/geojson` carries both fields, names at least some visits, and has no value containing an email address. The existing schema checks confirm the export, the OGC view and the shapefile names still agree (now 110 visit fields).
+
+### Service worker / build
+
+- `manifest.json` 3.5.396 → 3.5.397 via `node sw-build.js patch` (changelog only on the app side). No `urlsToCache.js` change. **API rebuild required**; migration 031 runs automatically; restart `ogc_vp` afterwards (the deploy scripts now do this).
+
 ## v3.5.396
 
 ### Admins — add a pool without a visit

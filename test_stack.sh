@@ -684,6 +684,22 @@ for grp in mapped visit; do
     fi
 done
 
+# Usernames publish on visits (K. Tolan 2026-09-24), but never an email address:
+# some accounts use one as their username (field_rules.js EMAIL_REDACTED).
+uname=$(curl -s --max-time 60 "$API_URL/visit/geojson" | python3 -c "
+import sys,json
+p=[f['properties'] for f in json.load(sys.stdin)['features']]
+has=all('visitUserName' in x and 'visitObserverUserName' in x for x in p)
+named=sum(1 for x in p if x.get('visitUserName'))
+emails=sum(1 for x in p for k in ('visitUserName','visitObserverUserName') if x.get(k) and '@' in x[k])
+print(f'{int(has)} {named} {emails}')" 2>/dev/null)
+read u_has u_named u_emails <<<"$uname"
+if [ "$u_has" = "1" ] && [ "${u_named:-0}" -gt 0 ] && [ "$u_emails" = "0" ]; then
+    pass "/visit/geojson publishes usernames ($u_named visits named), no email addresses"
+else
+    fail "/visit/geojson usernames: present=$u_has named=$u_named emails=$u_emails" "Expected both fields, names present, zero values containing @"
+fi
+
 # The visit form keeps its own copy of the value-equivalence map, because it runs
 # in the browser and cannot require the server module. This is what stops the two
 # from silently diverging -- which is the whole failure mode being guarded here.

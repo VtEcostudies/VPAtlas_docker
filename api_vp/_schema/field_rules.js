@@ -68,9 +68,22 @@ const INTERNAL = /GlobalId|ObjectId|ServiceId|DataUrl|Legacy|TownId|mappedShape|
 */
 const NESTED = new Set(['mappedPoolLocation', 'visitLandowner']);
 
+/*
+  Published despite matching PII above, with any value containing an email
+  address published as null (column_expr.js applies it in SQL, so the view,
+  GeoJSON and shapefile agree). K. Tolan asked for the submitter's username in
+  the visit export (2026-09-24); the observer is published alongside it because
+  the export is filtered on it. Some accounts use an email address as their
+  username, and Survey123 imports wrote emails into both fields -- those are
+  what the blanking removes. What remains is the name the app already shows
+  on every public visit page.
+*/
+const EMAIL_REDACTED = new Set(['visitUserName', 'visitObserverUserName']);
+
 function isPublishable(name) {
     if (NESTED.has(name)) return false;
     if (INTERNAL.test(name)) return false;
+    if (EMAIL_REDACTED.has(name)) return true;
     if (PII_EXCEPTIONS.has(name)) return true;
     if (PII.test(name)) return false;
     return true;
@@ -79,6 +92,7 @@ function isPublishable(name) {
 function excludedBecause(name) {
     if (NESTED.has(name)) return 'nested';
     if (INTERNAL.test(name)) return 'internal';
+    if (EMAIL_REDACTED.has(name)) return null;
     if (PII_EXCEPTIONS.has(name)) return null;
     if (PII.test(name)) return 'pii';
     return null;
@@ -154,7 +168,7 @@ function publishedLength(measuredMax) {
     return DBF_MAX_CHAR;
 }
 
-module.exports = {
+module.exports = { EMAIL_REDACTED,
     isPublishable,
     excludedBecause,
     TYPE_MAP,
