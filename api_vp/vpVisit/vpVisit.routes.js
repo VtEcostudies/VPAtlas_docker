@@ -11,7 +11,7 @@ const multer = require('multer');
 const upFile = multer({ dest: 'vpvisit/uploads/' });
 const upPhoto = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const { scrubEmails, scrubPublicRow } = require('../_helpers/scrub');
-const { caller, adminOnly, sameName, ownsVisit, scrubLandownerForCaller } = require('../_helpers/authz');
+const { caller, adminOnly, sameName, ownsVisit, scrubPrivateForCaller } = require('../_helpers/authz');
 const fs = require('fs');
 
 // routes NOTE: routes with names for same method (ie. GET) must be above routes
@@ -122,21 +122,24 @@ function getStats(req, res, next) {
 
 function getOverview(req, res, next) {
     service.getOverview(req.query)
+        .then(items => scrubPrivateForCaller(req, items))
         .then(items => res.json(items))
         .catch(err => next(err));
 }
 
 function getSummary(req, res, next) {
     service.getSummary()
+        .then(items => scrubPrivateForCaller(req, items))
         .then(items => res.json(items))
         .catch(err => next(err));
 }
 
-// Public JSON routes below pass through scrubLandownerForCaller: landowner
-// contact details only for admins and the visit's own submitter/observer.
+// Public JSON routes pass through scrubPrivateForCaller: landowner contact
+// details and email addresses only for admins and the record's own
+// submitter/observer (_helpers/authz.js).
 function getAll(req, res, next) {
     service.getAll(req.query)
-        .then(items => scrubLandownerForCaller(req, items))
+        .then(items => scrubPrivateForCaller(req, items))
         .then(items => res.json(items))
         .catch(err => next(err));
 }
@@ -144,7 +147,7 @@ function getAll(req, res, next) {
 function getPage(req, res, next) {
     console.log('getPage req.query', req.query);
     service.getPage(req.params.page, req.query)
-        .then(items => scrubLandownerForCaller(req, items))
+        .then(items => scrubPrivateForCaller(req, items))
         .then(items => res.json(items))
         .catch(err => next(err));
 }
@@ -153,7 +156,7 @@ function getById(req, res, next) {
     service.getById(req.params.id)
         .then(async item => {
           if (!item) return res.sendStatus(404);
-          await scrubLandownerForCaller(req, item);
+          await scrubPrivateForCaller(req, item);
           res.json({'rowCount': item.rows.length, 'rows': item.rows});
         })
         .catch(err => next(err));
@@ -163,7 +166,7 @@ function getByPoolId(req, res, next) {
     service.getByPoolId(req.params.poolId)
         .then(async item => {
             if (!item) return res.sendStatus(404);
-            await scrubLandownerForCaller(req, item);
+            await scrubPrivateForCaller(req, item);
             res.json({'rowCount': item.rows.length, 'rows': item.rows});
         })
         .catch(err => next(err));

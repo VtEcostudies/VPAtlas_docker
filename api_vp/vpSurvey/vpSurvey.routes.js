@@ -10,7 +10,7 @@ const upFile = multer({ dest: 'vpsurvey/uploads/' });
 const fs = require('fs');
 const { scrubEmails } = require('../_helpers/scrub');
 const { publicSurvey } = require('../_helpers/survey_public');
-const { requireAdmin, adminOnly } = require('../_helpers/authz');
+const { requireAdmin, adminOnly, scrubPrivateForCaller } = require('../_helpers/authz');
 const { canEditSurvey } = require('./vpSurvey.authz');
 
 // routes NOTE: routes with names for same method (ie. GET) must be above routes
@@ -23,7 +23,8 @@ router.get('/routes', getRoutes);
 router.get('/count', getCount);
 router.get('/poolids', getPoolIds); //get surveyed pool ids
 router.get('/types', getTypes); //get pool-survey types
-router.get('/observers', getObservers); //get pool-survey observers
+// Every VPMon observer's email address; nothing in the app reads it.
+router.get('/observers', adminOnly('list survey observers'), getObservers);
 router.get('/years', getYears); //get pool-survey years
 router.get('/summary', getSummary);
 router.get('/', getAll);
@@ -115,6 +116,7 @@ function getCount(req, res, next) {
 
 function getSummary(req, res, next) {
     service.getSummary()
+        .then(items => scrubPrivateForCaller(req, items))
         .then(items => res.json(items))
         .catch(err => next(err));
 }
@@ -143,21 +145,24 @@ function getYears(req, res, next) {
         .catch(err => next(err));
 }
 
+// Public JSON reads pass through scrubPrivateForCaller: no email addresses
+// (VPMon observers become ids) except for admins and the survey's submitter.
 function getAll(req, res, next) {
     service.getAll(req.query)
+        .then(items => scrubPrivateForCaller(req, items))
         .then(items => res.json(items))
         .catch(err => next(err));
 }
 
 function getById(req, res, next) {
     service.getById(req.params.id)
-        .then(item => item ? res.json(item.rows) : res.sendStatus(404))
+        .then(item => item ? scrubPrivateForCaller(req, item.rows).then(rows => res.json(rows)) : res.sendStatus(404))
         .catch(err => next(err));
 }
 
 function getByPoolId(req, res, next) {
     service.getByPoolId(req.params.poolId)
-        .then(item => item ? res.json(item.rows) : res.sendStatus(404))
+        .then(item => item ? scrubPrivateForCaller(req, item.rows).then(rows => res.json(rows)) : res.sendStatus(404))
         .catch(err => next(err));
 }
 

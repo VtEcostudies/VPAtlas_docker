@@ -105,4 +105,4 @@ function publicSurvey(rec, userIdByEmail) {
     return scrubEmails(rec);
 }
 
-module.exports = { publicSurvey, isEmptySlot, anonKey };
+module.exports = { publicSurvey, isEmptySlot, anonKey, observerId };

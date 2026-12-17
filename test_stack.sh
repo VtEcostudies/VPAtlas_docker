@@ -602,7 +602,7 @@ print(n)'
             if [ "$n_anon" = "0" ] && [ "$n_user" = "0" ]; then
                 pass "/$ep: no landowner details for anonymous or other users"
             else
-                fail "/$ep leaks landowner details (anonymous: $n_anon, other user: $n_user)" "Public JSON routes must pass rows through scrubLandownerForCaller (api_vp/_helpers/authz.js)"
+                fail "/$ep leaks landowner details (anonymous: $n_anon, other user: $n_user)" "Public JSON routes must pass rows through scrubPrivateForCaller (api_vp/_helpers/authz.js)"
             fi
         done
         n_admin=$(landowner_values "$TOKEN" "pools/visit/$LO_VID")
@@ -613,6 +613,51 @@ print(n)'
         fi
     else
         pass "No visit with landowner details in this DB — landowner scrub checks skipped"
+    fi
+
+    # --- Email addresses on public JSON: some usernames are emails, and VPMon
+    # observers are recorded by email. Admins and a record's own submitter see
+    # them; anonymous callers and other users get none (VPMon observers become
+    # ids). api_vp/_helpers/authz.js scrubPrivateForCaller.
+    # email_values <token or empty> <path> → count of values that are or contain an email
+    email_values() {
+        curl -s --max-time 180 ${1:+-H "Authorization: Bearer $1"} "$API_URL/$2" 2>/dev/null | python3 -c '
+import sys, json, re
+EM = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+n = 0
+def walk(o):
+    global n
+    if isinstance(o, dict): [walk(v) for v in o.values()]
+    elif isinstance(o, list): [walk(v) for v in o]
+    elif isinstance(o, str) and EM.search(o): n += 1
+try: walk(json.load(sys.stdin)); print(n)
+except Exception: print("ERR")'
+    }
+    EM_SURVEY=$(docker exec db_vp psql -U postgres -d vpatlas -tAc \
+      "SELECT \"surveyId\"||'|'||\"surveyUserId\" FROM vpsurvey WHERE \"surveyAmphibJson\"::text ~ '@' AND \"surveyUserId\" IS NOT NULL ORDER BY \"surveyId\" DESC LIMIT 1" 2>/dev/null)
+    EM_SID=${EM_SURVEY%%|*}; EM_SUSER=${EM_SURVEY#*|}
+    for ep in "pools/overview" "pools/visit/overview" "pools/mapped/overview" "review" "survey" "survey/summary" \
+              ${EM_SID:+"survey/field/$EM_SID"} ${EM_SID:+"survey/$EM_SID"}; do
+        n_anon=$(email_values "" "$ep"); n_user=$(email_values "$PLAIN_TOKEN" "$ep")
+        if [ "$n_anon" = "0" ] && [ "$n_user" = "0" ]; then
+            pass "/$ep: no email addresses for anonymous or other users"
+        else
+            fail "/$ep leaks email addresses (anonymous: $n_anon, other user: $n_user)" "Public JSON routes must pass rows through scrubPrivateForCaller (api_vp/_helpers/authz.js)"
+        fi
+    done
+    expect_code "" GET "survey/observers" 401
+    if [ -n "$EM_SID" ]; then
+        # The submitter's survey edit form loads from /survey/field/:id and
+        # saves the observer emails back: they must arrive intact.
+        OWNER_TOKEN=$(docker exec api_vp node -e "const c=require('./config'); process.stdout.write(require('jsonwebtoken').sign({sub:${EM_SUSER}}, c.secret, {expiresIn:'5m'}))" 2>/dev/null)
+        n_owner=$(email_values "$OWNER_TOKEN" "survey/field/$EM_SID")
+        n_admin=$(email_values "$TOKEN" "survey/field/$EM_SID")
+        obs_ids=$(curl -s --max-time 20 "$API_URL/survey/field/$EM_SID" | python3 -c "import sys,json; d=json.load(sys.stdin); print(sum(1 for o in d.get('amphib',[]) if o.get('surveyAmphibObsId') is not None))" 2>/dev/null)
+        if [ "${n_owner:-0}" -ge 1 ] 2>/dev/null && [ "${n_admin:-0}" -ge 1 ] 2>/dev/null && [ "${obs_ids:-0}" -ge 1 ] 2>/dev/null; then
+            pass "Survey $EM_SID: submitter and admins get observer emails; the public gets observer ids"
+        else
+            fail "Survey $EM_SID observer emails (submitter: $n_owner, admin: $n_admin, public observer ids: $obs_ids)" "Submitter/admin must see emails (edit form); public must see surveyAmphibObsId"
+        fi
     fi
 
     # Admin "Add Pool (no visit)": no ID given → the next NEW#### is assigned,

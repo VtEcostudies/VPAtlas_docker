@@ -2,6 +2,32 @@
 
 Partial day's work; additional changes may land later under a follow-up 2026-12-16 changelog.
 
+## v3.5.400
+
+### Email addresses no longer in the app's public data feeds
+
+- **What was wrong.** The data feeds behind Explore and the pool, visit, survey and review pages could be read by anyone, signed in or not. They carried about 280 distinct email addresses:
+  - VPMon observers, who are recorded by email: every observer on every survey, in the main Explore feed and the survey feeds.
+  - People whose VPAtlas username is an email address: as visit submitter or observer, pool mapper, survey submitter, reviewer or QA person.
+  - `/survey/observers` listed all 266 VPMon observers' addresses. Nothing in the app uses it.
+
+  The downloads were already clean (v3.5.390, v3.5.393, v3.5.397); these are the feeds the pages themselves load.
+- **The fix.** Unless you're an admin, these feeds no longer contain email addresses. A field holding one is left out, an address typed into a comment shows as "[email redacted]", and a VPMon observer appears as the same id the VPMon download uses (their user id, or an anonymous key). `/survey/observers` is admin-only. [api_vp/_helpers/authz.js](api_vp/_helpers/authz.js)
+- **What you still see.**
+  - **Admins:** everything, as before.
+  - **Your own username:** still shown on your records, if it's an email address, so **Mine** in Explore still finds your older records.
+  - **Records you entered:** returned as stored, so your edit forms load and save them intact. For a survey that includes your co-observers' emails.
+- **On a survey page,** observers whose emails you can't see are listed as Observer 1, Observer 2, and their counts are unchanged. [explore/survey_view.html](ui_vp/uiVPAtlas/explore/survey_view.html)
+- **Routes covered.** `/pools`, its overview and review lists, the visit and mapped lists, overviews and summary, `/review`, and every survey read (list, by id, by pool, summary, and the survey form's `/survey/field/:id`). [api_vp/vpPools/vpPools.routes.js](api_vp/vpPools/vpPools.routes.js), [api_vp/vpVisit/vpVisit.routes.js](api_vp/vpVisit/vpVisit.routes.js), [api_vp/vpMapped/vpMapped.routes.js](api_vp/vpMapped/vpMapped.routes.js), [api_vp/vpSurvey/vpSurvey.routes.js](api_vp/vpSurvey/vpSurvey.routes.js), [api_vp/vpSurvey/vpSurvey.field.routes.js](api_vp/vpSurvey/vpSurvey.field.routes.js)
+
+### Testing
+
+- [test_stack.sh](test_stack.sh) checks that the overview, review and survey feeds carry no email address for anonymous callers or another signed-in user, that `/survey/observers` refuses anonymous callers, and that a survey's submitter and admins still get its observers' emails while the public gets observer ids.
+
+### Service worker / build
+
+- `manifest.json` 3.5.399 → 3.5.400 via `node sw-build.js patch`. No `urlsToCache.js` change. **API rebuild required.**
+
 ## v3.5.399
 
 ### Survey123 visits — photos

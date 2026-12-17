@@ -14,7 +14,9 @@
 const jsonwebtoken = require('jsonwebtoken');
 const config = require('../config');
 const userService = require('../users/vpUser.service.pg');
-const { LANDOWNER_KEYS } = require('./scrub');
+const { LANDOWNER_KEYS, looksLikeEmail, redactEmbeddedEmails } = require('./scrub');
+const { observerId } = require('./survey_public');
+const db = require('./db_postgres');
 
 function caller(req) {
     const u = req.dbUser;
@@ -84,28 +86,99 @@ function ownsPool(row, c) {
 const VISIT_LANDOWNER_KEYS = LANDOWNER_KEYS.filter(k => k.startsWith('visit'));
 const MAPPED_LANDOWNER_KEYS = LANDOWNER_KEYS.filter(k => k.startsWith('mapped'));
 
-// Removes landowner fields from one record, and from records nested in it
-// (GET /pools/visit/:id nests {both: {mapped, visit}}), each judged on its
-// own owner fields. A joined visit+pool record is judged per part.
-function scrubLandownerObject(o, c) {
-    if (Array.isArray(o)) { o.forEach(x => scrubLandownerObject(x, c)); return; }
-    if (!ownsVisit(o, c)) VISIT_LANDOWNER_KEYS.forEach(k => { delete o[k]; });
-    if (!ownsPool(o, c)) MAPPED_LANDOWNER_KEYS.forEach(k => { delete o[k]; });
-    for (const v of Object.values(o)) if (v && typeof v === 'object') scrubLandownerObject(v, c);
+// The person who submitted a survey -- the same test canEditSurvey uses,
+// plus the username, for rows that carry only that.
+function ownsSurvey(row, c) {
+    return !!(row && c) && (row.surveyUserId === c.id || sameName(row.surveyUserEmail, c.email)
+        || sameName(row.surveyUserName, c.username) || sameName(row.surveyUserLogin, c.username));
 }
 
-// Landowner contact details on the public JSON routes. Admins see them all;
-// whoever entered a visit (or mapped a pool) sees that record's; everyone
-// else gets them removed. Accepts a pg result ({rows}), an array, or a
-// single row, and edits the rows in place.
-async function scrubLandownerForCaller(req, items) {
+// A value that is the caller's own username or email address.
+function isOwnValue(v, c) {
+    return !!c && (sameName(v, c.username) || sameName(v, c.email));
+}
+
+// Which record a field belongs to, by its name. Joined rows (/pools, /review)
+// carry several records' fields side by side; each part is judged on its own.
+// Review fields are only ever an admin's.
+function partOf(key) {
+    for (const p of ['visit', 'mapped', 'survey', 'review']) if (key.startsWith(p)) return p;
+    return null;
+}
+
+/*
+  Edits one record in place for a non-admin caller.
+  - Landowner contact details: removed unless the caller entered the
+    visit / mapped the pool.
+  - Email addresses: a field whose value is an email is removed, and emails
+    inside text are replaced with "[email redacted]". Some accounts use an
+    email address as their username, and VPMon observers are recorded by
+    email. A VPMon observer's email is replaced by the id the VPMon download
+    uses (their user id, or an anonymous key), so pages can still tell
+    observers apart.
+  Kept as stored: the caller's own username / email wherever it appears
+  (Explore's "Mine" matches old records by name), and every field of a
+  record the caller entered, so their edit forms load and save it intact.
+  Ownership passes down to nested values: a survey's observer slots
+  (surveyAmphibJson, amphib[]) belong to the survey, and /pools/visit/:id's
+  {both: {mapped, visit}} parts are judged on their own fields.
+*/
+function scrubPrivateObject(o, c, ctx, inherited) {
+    const own = {
+        visit:  !!(inherited && inherited.visit)  || ownsVisit(o, c),
+        mapped: !!(inherited && inherited.mapped) || ownsPool(o, c),
+        survey: !!(inherited && inherited.survey) || ownsSurvey(o, c),
+        review: false,
+    };
+    if (!own.visit) VISIT_LANDOWNER_KEYS.forEach(k => { delete o[k]; });
+    if (!own.mapped) MAPPED_LANDOWNER_KEYS.forEach(k => { delete o[k]; });
+    const anyOwn = own.visit || own.mapped || own.survey;
+    const scrubString = x => (typeof x === 'string' && x.includes('@') ? redactEmbeddedEmails(x) : x);
+
+    for (const k of Object.keys(o)) {
+        const part = partOf(k);
+        const kept = part ? own[part] : anyOwn;
+        const v = o[k];
+        if (Array.isArray(v)) {
+            const arr = kept ? v : v.filter(x => !(looksLikeEmail(x) && !isOwnValue(x, c))).map(scrubString);
+            arr.forEach(x => { if (x && typeof x === 'object') scrubPrivateObject(x, c, ctx, own); });
+            o[k] = arr;
+        } else if (v && typeof v === 'object') {
+            scrubPrivateObject(v, c, ctx, own);
+        } else if (!kept && typeof v === 'string' && v.includes('@')) {
+            if (looksLikeEmail(v)) {
+                if (isOwnValue(v, c)) continue;
+                if (k === 'surveyAmphibObsEmail' && o.surveyAmphibObsId == null) {
+                    o.surveyAmphibObsId = observerId(v, ctx.observerIds || new Map());
+                }
+                delete o[k];
+            } else {
+                const r = redactEmbeddedEmails(v);
+                if (r !== v) o[k] = r;
+            }
+        }
+    }
+}
+
+// VPMon observer email -> user id, loaded only for responses with surveys.
+async function observerIdMap() {
+    const res = await db.query(`SELECT id, LOWER(email) AS email FROM vpuser WHERE email IS NOT NULL`);
+    return new Map(res.rows.map(r => [r.email, r.id]));
+}
+
+// Private values on the public JSON routes: landowner contact details and
+// email addresses (see scrubPrivateObject). Admins see everything. Accepts a
+// pg result ({rows}), an array, or a single row, and edits the rows in place.
+async function scrubPrivateForCaller(req, items) {
     const c = await optionalCaller(req);
     if (c && c.isAdmin) return items;
     const rows = Array.isArray(items) ? items
         : (items && Array.isArray(items.rows)) ? items.rows
         : (items && typeof items === 'object') ? [items] : [];
-    rows.forEach(r => { if (r && typeof r === 'object') scrubLandownerObject(r, c); });
+    const ctx = {};
+    if (rows.some(r => r && (r.surveyAmphibJson || r.amphib))) ctx.observerIds = await observerIdMap();
+    rows.forEach(r => { if (r && typeof r === 'object') scrubPrivateObject(r, c, ctx); });
     return items;
 }
 
-module.exports = { caller, optionalCaller, requireAdmin, adminOnly, sameName, ownsVisit, ownsPool, scrubLandownerForCaller };
+module.exports = { caller, optionalCaller, requireAdmin, adminOnly, sameName, ownsVisit, ownsPool, ownsSurvey, scrubPrivateForCaller };

@@ -10,6 +10,7 @@ const express = require('express');
 const router = express.Router();
 const service = require('./vpSurvey.field.service');
 const { canEditSurvey } = require('./vpSurvey.authz');
+const { scrubPrivateForCaller } = require('../_helpers/authz');
 
 router.get('/:id', getById);
 router.post('/', create);
@@ -17,11 +18,14 @@ router.put('/:id', update);
 
 module.exports = router;
 
+// The survey page and the survey edit form both load from here. Emails are
+// removed except for admins and the survey's submitter, who get it as
+// stored so the edit form saves it back intact (_helpers/authz.js).
 function getById(req, res, next) {
     service.getById(req.params.id)
-        .then(result => {
+        .then(async result => {
             if (!result) return res.status(404).json({ message: 'Survey not found' });
-            res.json(result);
+            res.json(await scrubPrivateForCaller(req, result));
         })
         .catch(err => {
             console.log('vpSurvey.field.routes.getById | error:', err);

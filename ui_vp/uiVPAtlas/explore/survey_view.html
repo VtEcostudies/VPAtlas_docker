@@ -468,8 +468,10 @@
 
                 let start = o[`${prefix}Start`] || '';
                 let stop = o[`${prefix}Stop`] || '';
+                // Observers' emails reach only admins and the survey's
+                // submitter; everyone else sees them numbered.
                 let email = o.surveyAmphibObsEmail || '';
-                let name = email.split('@')[0]; // short name
+                let name = email ? email.split('@')[0] : `Observer ${i + 1}`;
 
                 html += `<tr>
                     <td>${name}</td>
