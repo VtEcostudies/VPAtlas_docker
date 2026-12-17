@@ -2,6 +2,19 @@
 
 Partial day's work; additional changes may land later under a follow-up 2026-12-16 changelog.
 
+## v3.5.398
+
+### Maps — 2023 statewide lidar layers
+
+- **The request.** Add the 2023 statewide lidar (DEM, DSM, hillshade) as basemaps (K. Tolan, 2026-01-07 and 2026-09-24). In February it was only available as preliminary cloud-optimized GeoTIFFs. VCGI now publishes it as ready-made map services built from the same data, so the maps use those.
+- **The DSM layer was blank.** VCGI retired the service behind **VCGI Lidar DSM**, so choosing it showed no imagery. It now shows the 2023 surface hillshade, which includes trees and buildings.
+- **Renamed so the year is visible.** The three lidar layers are now **VCGI Lidar 2023 DEM Hillshade** (bare ground), **VCGI Lidar 2023 DSM Hillshade** (surface) and **VCGI Lidar 2023 Slope**. The DEM and Slope layers already showed 2023 data. A map that was left on one of the old names opens on its renamed layer.
+- **Faster, and reusable offline.** The two hillshades now load as ready-made map tiles instead of a new image drawn for every pan and zoom. Tiles you've viewed online are kept by the app's map cache, so they also show offline. Detail goes to zoom 19; zooming in further enlarges those tiles. Slope is still drawn per view, as VCGI offers no tiles for it. [js/map_common.js](ui_vp/uiVPAtlas/js/map_common.js)
+
+### Service worker / build
+
+- `manifest.json` 3.5.397 → 3.5.398 via `node sw-build.js patch`. No `urlsToCache.js` change.
+
 ## v3.5.397
 
 ### Visit export — who submitted each visit

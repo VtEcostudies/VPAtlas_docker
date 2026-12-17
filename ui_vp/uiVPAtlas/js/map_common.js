@@ -396,18 +396,25 @@ export function createBaseLayers() {
         { maxZoom: 20, attribution: 'VCGI Leaf-Off Imagery' }
     );
 
+    // 2023 statewide QL1 lidar (flown spring 2023). VCGI's `_v1` services are
+    // built from the same data as the STATEWIDE_2023_*.tif COGs on
+    // vtopendata-prd (DEMHF, DSMFR, HILSHD), so no client-side COG decoding.
+    // The two hillshades are pre-tiled Web Mercator caches: request tiles
+    // directly (fast, and the SW tile cache can reuse them offline). The cache
+    // is built to level 19; maxNativeZoom over-zooms past that instead of
+    // asking for tiles that 404. `bounds` is the services' extent.
+    const LIDAR_2023_BOUNDS = [[42.7217, -73.4555], [45.0193, -71.4641]];
+    const lidarTiles = svc => L.tileLayer(vcgiTile(svc), {
+        maxZoom: 20, maxNativeZoom: 19, bounds: LIDAR_2023_BOUNDS,
+        attribution: 'VCGI Lidar 2023'
+    });
+    layers['VCGI Lidar 2023 DEM Hillshade'] = lidarTiles('IMG_VCGI_LIDARHILLSHD_WM_CACHE_v1');
+    layers['VCGI Lidar 2023 DSM Hillshade'] = lidarTiles('IMG_VCGI_LIDARDSMHILLSHD_WM_CACHE_v1');
     if (typeof L.esri !== 'undefined') {
-        layers['VCGI Lidar DEM'] = L.esri.imageMapLayer({
-            url: 'https://maps.vcgi.vermont.gov/arcgis/rest/services/EGC_services/IMG_VCGI_LIDARHILLSHD_WM_CACHE_v1/ImageServer',
-            maxZoom: 20, attribution: 'VCGI Lidar'
-        });
-        layers['VCGI Lidar DSM'] = L.esri.imageMapLayer({
-            url: 'https://maps.vcgi.vermont.gov/arcgis/rest/services/EGC_services/IMG_VCGI_LIDARDSMHILLSHD_SP_CACHE_v1/ImageServer/',
-            maxZoom: 20, attribution: 'VCGI Lidar'
-        });
-        layers['VCGI Lidar Slope'] = L.esri.imageMapLayer({
+        // Slope has no tile cache; it's rendered per view by exportImage.
+        layers['VCGI Lidar 2023 Slope'] = L.esri.imageMapLayer({
             url: 'https://maps.vcgi.vermont.gov/arcgis/rest/services/EGC_services/IMG_VCGI_LIDARSLOPESYM_SP_NOCACHE_v1/ImageServer/',
-            maxZoom: 20, attribution: 'VCGI Lidar'
+            maxZoom: 20, attribution: 'VCGI Lidar 2023'
         });
     }
 
@@ -419,6 +426,9 @@ export function createBaseLayers() {
 // of silently falling back to the page default.
 const RENAMED_BASE_LAYERS = {
     'VCGI Leaf-Off': 'VCGI Leaf-Off (latest)',
+    'VCGI Lidar DEM': 'VCGI Lidar 2023 DEM Hillshade',
+    'VCGI Lidar DSM': 'VCGI Lidar 2023 DSM Hillshade',
+    'VCGI Lidar Slope': 'VCGI Lidar 2023 Slope',
 };
 export function resolveBaseLayerName(name) {
     return RENAMED_BASE_LAYERS[name] || name;
