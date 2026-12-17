@@ -213,6 +213,10 @@ export async function fetchVisitS123Uploads(serviceId) { return fetchApiRoute('p
 export async function postVisitS123All(serviceId, update, offset, limit) {
     return postApiRoute('pools/visit/s123/all', {}, `serviceId=${serviceId}&update=${update}&offset=${offset}&limit=${limit}`);
 }
+// Adds Survey123 photos that already-imported visits are missing. Safe to repeat.
+export async function postVisitS123MissingPhotos(serviceId) {
+    return postApiRoute('pools/visit/s123/attachments/all', {}, `serviceId=${encodeURIComponent(serviceId)}`);
+}
 
 // =============================================================================
 // S123 IMPORT — Surveys

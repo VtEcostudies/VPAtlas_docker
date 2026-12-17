@@ -2,6 +2,36 @@
 
 Partial day's work; additional changes may land later under a follow-up 2026-12-16 changelog.
 
+## v3.5.399
+
+### Survey123 visits — photos
+
+- **The request.** "VPVisit S123 data ingestion incomplete — photos not uploading" (Project Priorities 2025-27).
+- **What was wrong.** Visits imported from the Survey123 visit form before 2026-05-26 came in without their photos. The importer asked Survey123 for the wrong photo tables, and every request failed without an error. The May fix only helped visits imported after it: importing an older visit again stops at "already imported" before reaching its photos. On prod data, 175 imported visits were missing 436 photos.
+- **The fix.** The admin **Survey123 Visit Import** page has a new **Import Missing Photos** button. It reads every photo in the Survey123 service at once (a few seconds), adds the ones whose visit is in VPAtlas, and skips photos already imported, so it's safe to click again. It reports how many photos it added and how many belong to visits not imported yet; those arrive when the visits are loaded. [admin/s123_visit_import.html](ui_vp/uiVPAtlas/admin/s123_visit_import.html), [api_vp/vpVisit/vpVisit.s123.service.js](api_vp/vpVisit/vpVisit.s123.service.js), [api_vp/vpUtil/vpS123.service.js](api_vp/vpUtil/vpS123.service.js)
+- **Re-importing photos no longer fails.** Loading a visit's photos a second time used to fail on the first photo already there. Photos already imported are now skipped (or refreshed, with **Overwrite**).
+- **After deploying.** An admin clicks **Import Missing Photos** once. The photos then show on each visit's page like any other.
+
+### Survey123 visits — "Were fish observed?"
+
+- **The request.** "Fish? question binary data not handled correctly" (Project Priorities 2025-27).
+- **What was wrong.** Survey123 sends the answer as text. Until February 2026 the import treated any answer as "yes", "No" included, so 33 visits whose observer answered No are recorded as fish present. Since then, a skipped question has been recorded as "No", a "no fish" the observer never gave (209 visits).
+- **The fix.** The import now reads Yes / No / not answered, and accepts "Yes" and "No" as well as Survey123's true/false codes. Migration 032 corrects the stored answers from Survey123's own records: the 33 become "No", and the 209 unanswered become blank, which the visit page shows as no fish answer rather than "No". [db_migrate/migrations/032_fix_s123_visit_fish.sql](db_migrate/migrations/032_fix_s123_visit_fish.sql)
+- **Not corrected: 22 visits from 2022.** They came from an earlier Survey123 form that no longer exists, so their answers can't be checked. All 22 say fish present, none records a fish count or size, and the same import bug applied, so many are probably "No".
+
+### Survey123 import pages — no longer public
+
+- **What was wrong.** The import pages' data feeds could be read without signing in. The visit feed returned whole visit records, landowner details included. The survey feed returned contributors' email addresses (323 of them). Nothing in the app linked to them outside the admin pages.
+- **The fix.** All Survey123 import feeds, visit and survey, now need an admin sign-in, like the imports themselves. [api_vp/vpVisit/vpVisit.routes.js](api_vp/vpVisit/vpVisit.routes.js), [api_vp/vpSurvey/vpSurvey.routes.js](api_vp/vpSurvey/vpSurvey.routes.js), [api_vp/_helpers/authz.js](api_vp/_helpers/authz.js)
+
+### Testing
+
+- [test_stack.sh](test_stack.sh) checks that the Survey123 feeds refuse anonymous callers (401) and non-admins (403) but serve admins, that non-admins can't run the photo import, and that yes/no answers convert to true / false / blank.
+
+### Service worker / build
+
+- `manifest.json` 3.5.398 → 3.5.399 via `node sw-build.js patch`. No `urlsToCache.js` change. **API rebuild required**; migration 032 runs automatically.
+
 ## v3.5.398
 
 ### Maps — 2023 statewide lidar layers

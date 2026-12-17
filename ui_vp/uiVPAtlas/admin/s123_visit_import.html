@@ -78,6 +78,11 @@
                         <input id="inp_limit" type="number" class="form-control form-control-sm" min="1" max="500" value="1" style="width:90px;">
                     </div>
                 </div>
+                <div class="mt-2">
+                    <button id="btn_photos" class="btn btn-outline-primary btn-sm">Import Missing Photos</button>
+                    <span id="spinner_photos" class="spinner"></span>
+                    <div style="font-size:12px; color:#555; margin-top:2px;">Adds the Survey123 photos of visits already imported. Photos already here are skipped, so it's safe to repeat.</div>
+                </div>
             </div>
 
             <!-- Right: Stats -->
@@ -146,7 +151,7 @@
     <script src="/js/app_messaging.js"></script>
 
     <script type="module">
-        import { fetchVisitS123Services, fetchVisitS123Uploads, postVisitS123All } from '/js/api.js';
+        import { fetchVisitS123Services, fetchVisitS123Uploads, postVisitS123All, postVisitS123MissingPhotos } from '/js/api.js';
         import { getUser, requireAuth } from '/js/auth.js';
         import { setupProfileIcon } from '/js/profile_icon.js';
         import { ensureOnline } from '/js/require_online.js';
@@ -170,6 +175,7 @@
             }
 
             document.getElementById('btn_load').addEventListener('click', loadData);
+            document.getElementById('btn_photos').addEventListener('click', importMissingPhotos);
             document.getElementById('btn_cancel').addEventListener('click', () => { clearState(); window.location.href = '/explore/'; });
 
             // Try restoring saved state (returning from a detail view)
@@ -417,6 +423,31 @@
             } finally {
                 document.getElementById('spinner').classList.remove('active');
                 document.getElementById('btn_load').disabled = false;
+            }
+        }
+
+        async function importMissingPhotos() {
+            if (!serviceId) { alert('Please select an S123 Service ID to proceed.'); return; }
+            hideMsg();
+            const btn = document.getElementById('btn_photos');
+            const spin = document.getElementById('spinner_photos');
+            btn.disabled = true;
+            spin.classList.add('active');
+            try {
+                const r = await postVisitS123MissingPhotos(serviceId);
+                let msg = r.added
+                    ? `Added ${r.added} photo${r.added === 1 ? '' : 's'} to ${r.visitsGivenPhotos} visit${r.visitsGivenPhotos === 1 ? '' : 's'}.`
+                    : 'No photos were missing.';
+                msg += ` ${r.alreadyImported} of the ${r.photosInSurvey123} Survey123 photos were already imported.`;
+                if (r.photosForVisitsNotImported) {
+                    msg += ` ${r.photosForVisitsNotImported} belong to ${r.visitsNotImported} visit${r.visitsNotImported === 1 ? '' : 's'} not imported yet; they come in when those visits are loaded.`;
+                }
+                showMsg(msg, false);
+            } catch (err) {
+                showMsg('Error importing photos: ' + (err.message || err), true);
+            } finally {
+                btn.disabled = false;
+                spin.classList.remove('active');
             }
         }
 

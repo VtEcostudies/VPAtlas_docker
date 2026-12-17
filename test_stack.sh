@@ -541,8 +541,31 @@ print('ok' if rows else '')" 2>/dev/null)
         expect_code "$PLAIN_TOKEN" POST   "review"                      403 '{}'
         expect_code "$PLAIN_TOKEN" POST   "survey/s123/all"             403 '{}'
         expect_code "$PLAIN_TOKEN" POST   "pools/visit/upload"          403
+        expect_code "$PLAIN_TOKEN" POST   "pools/visit/s123/attachments/all" 403 '{}'
+        # Survey123 reads return whole rows (landowners, contributor emails).
+        expect_code "$PLAIN_TOKEN" GET    "pools/visit/s123/uploads"    403
+        expect_code "$PLAIN_TOKEN" GET    "survey/s123/uploads"         403
     else
         fail "Non-admin test user authentication failed" "permission checks skipped"
+    fi
+    expect_code "" GET "visit/s123/uploads"           401
+    expect_code "" GET "pools/visit/s123/services"    401
+    expect_code "" GET "pools/visit/s123?objectId=1"  401
+    expect_code "" GET "survey/s123/uploads"          401
+    expect_code "" GET "survey/s123/services"         401
+    expect_code "$TOKEN" GET "pools/visit/s123/services" 200
+
+    # Survey123 yes/no answers: 'false'/'No' must not become true, and an
+    # unanswered question stays null (vpUtil/vpS123.service.js s123Bool).
+    s123bool=$(docker exec api_vp node -e "
+      const { s123Bool } = require('/opt/api/vpUtil/vpS123.service');
+      const cases = [['true',true],['Yes',true],['false',false],['No',false],[null,null],['',null],[' no ',false]];
+      const bad = cases.filter(([v, want]) => s123Bool(v) !== want);
+      process.stdout.write(bad.length ? 'FAIL ' + JSON.stringify(bad) : 'OK');" 2>&1)
+    if [ "$s123bool" = "OK" ]; then
+        pass "Survey123 yes/no answers read as true / false / unanswered"
+    else
+        fail "Survey123 yes/no conversion" "$s123bool"
     fi
 
     # --- Landowner contact details on public JSON: admins and the record's own

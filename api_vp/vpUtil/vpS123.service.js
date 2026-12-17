@@ -7,8 +7,31 @@ module.exports = {
     getDirectAttachment,        //query attachments directly attached to Surveys, ie. attachments to featureId==0
     getRepeatAttachments,       //query attachments to repeatTables
     getFeatureAttachmentInfo,   //hits ${srvId}/FeatureServer/${fetId}/${objId}/attachments; returns the InfoObjs the visit/survey upsert paths expect
-    getRelationships            //discover the [{id, relatedTableId, name}] list from FeatureServer/0?f=pjson, cached per serviceId
+    getRelationships,           //discover the [{id, relatedTableId, name}] list from FeatureServer/0?f=pjson, cached per serviceId
+    getAllRepeatAttachments,    //every attachment on every repeat table of a service, in a few bulk requests
+    attachmentUrl,              //the URL we store for an attachment (vpvisit_photos/vpsurvey_photos dedupe on it)
+    s123Bool                    //a Survey123 yes/no answer as true, false, or null when unanswered
   };
+
+/*
+  Survey123 yes/no questions arrive as text. The visit form's Fish question
+  uses codes 'true'/'false', some older submissions say 'Yes'/'No', and an
+  unanswered question is null. The original import used !!value, which made
+  every non-empty answer (including 'false' and 'No') true.
+  Unanswered stays null: "not answered" is not "no".
+*/
+function s123Bool(v) {
+  if (v === true || v === false) return v;
+  if (v === null || v === undefined) return null;
+  const s = String(v).trim().toLowerCase();
+  if (['true', 'yes', 'y', '1'].includes(s)) return true;
+  if (['false', 'no', 'n', '0'].includes(s)) return false;
+  return null;
+}
+
+function attachmentUrl(srvId, layerId, objId, attId) {
+  return `${apiUrl}/${srvId}/FeatureServer/${layerId}/${objId}/attachments/${attId}`;
+}
 
 // =============================================================================
 // RELATIONSHIP DISCOVERY
@@ -266,7 +289,7 @@ function getFeatureAttachmentInfo(srvId, fetId, objId) {
         } else {
           var arr = json.attachmentInfos;
           for (i=0; i<arr.length; i++) { //iterate over infos
-            arr[i].url = `${apiUrl}/${srvId}/FeatureServer/${fetId}/${objId}/attachments/${arr[i].id}`;
+            arr[i].url = attachmentUrl(srvId, fetId, objId, arr[i].id);
             arr[i].featureServerId = fetId;
           }
           console.log(`vpS123.service::getFeatureAttachmentInfo | FOUND ${arr.length} attachmentInfos`, arr);
@@ -278,4 +301,70 @@ function getFeatureAttachmentInfo(srvId, fetId, objId) {
         reject(err);
       })
   });
+}
+
+/*
+  Every attachment on every repeat table of a service, without walking the
+  parent features one by one. Per repeat table: one query for its records'
+  parentglobalid (which parent visit/survey a record belongs to) and one
+  queryAttachments for all of its attachments. ~16 requests for VPVisit,
+  however many submissions there are.
+
+  Returns [{ tableId, relationshipName, recordObjectId, parentGlobalId,
+             id, name, contentType, size, keywords, url }]
+  parentGlobalId is lower-case without braces, to match a uuid column cast
+  to text.
+*/
+async function getAllRepeatAttachments(srvId) {
+  if (!srvId) throw { message: 'Please provide an S123 serviceId' };
+  const rels = await getRelationships(srvId);
+  const out = [];
+  for (const rel of rels) {
+    const layer = `${apiUrl}/${srvId}/FeatureServer/${rel.relatedTableId}`;
+    const records = await _pagedQuery(`${layer}/query?where=1%3D1&outFields=*&returnGeometry=false`, 'features');
+    const parentOf = {};
+    for (const r of records) {
+      const a = r.attributes || {};
+      const oidKey = Object.keys(a).find(k => k.toLowerCase() === 'objectid');
+      const pgKey = Object.keys(a).find(k => k.toLowerCase() === 'parentglobalid');
+      if (oidKey && pgKey && a[pgKey]) parentOf[a[oidKey]] = String(a[pgKey]).toLowerCase().replace(/[{}]/g, '');
+    }
+    const groups = await _pagedQuery(`${layer}/queryAttachments?definitionExpression=1%3D1`, 'attachmentGroups');
+    for (const g of groups) {
+      for (const info of (g.attachmentInfos || [])) {
+        out.push({
+          tableId: rel.relatedTableId,
+          relationshipName: rel.name,
+          recordObjectId: g.parentObjectId,
+          parentGlobalId: parentOf[g.parentObjectId] || null,
+          id: info.id,
+          name: info.name,
+          contentType: info.contentType,
+          size: info.size,
+          keywords: info.keywords,
+          url: attachmentUrl(srvId, rel.relatedTableId, g.parentObjectId, info.id)
+        });
+      }
+    }
+  }
+  return out;
+}
+
+// ArcGIS caps each response (maxRecordCount) and says so with
+// exceededTransferLimit; page with resultOffset until it stops.
+async function _pagedQuery(baseUrl, key) {
+  const all = [];
+  for (let offset = 0, page = 0; page < 100; page++) {
+    const url = `${baseUrl}&resultOffset=${offset}&f=json`;
+    const json = await fetch(url).then(res => res.json());
+    if (json.error) {
+      json.error.hint = url;
+      throw json.error;
+    }
+    const items = json[key] || [];
+    all.push(...items);
+    if (!json.exceededTransferLimit || !items.length) break;
+    offset += items.length;
+  }
+  return all;
 }

@@ -55,8 +55,13 @@ function requireAdmin(req, res, what = 'do that') {
 
 // Route middleware form of requireAdmin. Put it before any multer
 // middleware so a refused upload never reaches the disk.
+// Works on public GET routes too: optionalCaller verifies the token there,
+// since express-jwt didn't.
 function adminOnly(what) {
-    return (req, res, next) => { if (requireAdmin(req, res, what)) next(); };
+    return async (req, res, next) => {
+        await optionalCaller(req);
+        if (requireAdmin(req, res, what)) next();
+    };
 }
 
 // Case-insensitive string equality, ignoring blanks.

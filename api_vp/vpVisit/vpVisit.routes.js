@@ -26,10 +26,12 @@ router.get('/overview', getOverview);
 router.get('/summary', getSummary);
 router.get('/', getAll);
 router.get('/page/:page', getPage);
-router.get('/s123', getS123);
-router.get('/s123/attachments', getS123attachments);
-router.get('/s123/services', getS123Services);
-router.get('/s123/uploads', getS123Uploads);
+// Survey123 reads are admin tools too: uploads returns whole rows, landowner
+// details and contributor emails included, and s123 proxies raw submissions.
+router.get('/s123', adminOnly('view Survey123 imports'), getS123);
+router.get('/s123/attachments', adminOnly('view Survey123 imports'), getS123attachments);
+router.get('/s123/services', adminOnly('view Survey123 imports'), getS123Services);
+router.get('/s123/uploads', adminOnly('view Survey123 imports'), getS123Uploads);
 router.get('/:id/photos', getPhotos);
 router.post('/:id/photos', canAddPhotos, upPhoto.array('photos', 20), uploadPhotos);
 router.get('/:id', getById);
@@ -38,6 +40,7 @@ router.get('/pool/:poolId', getByPoolId);
 // Survey123 imports and bulk CSV uploads are admin tools (admin/s123_*.html).
 router.post('/s123', adminOnly('run Survey123 imports'), postS123);
 router.post('/s123/attachments', adminOnly('run Survey123 imports'), postS123Attachments);
+router.post('/s123/attachments/all', adminOnly('run Survey123 imports'), postS123AttachmentsAll);
 router.post('/s123/all', adminOnly('run Survey123 imports'), postS123All);
 router.post('/new', createPoolAndVisit);
 router.post('/', create);
@@ -90,6 +93,12 @@ function postS123All(req, res, next) {
 function getS123attachments(req, res, next) {
     s123svc.getAttachments(req)
         .then(items => res.json(items))
+        .catch(err => next(err));
+}
+
+function postS123AttachmentsAll(req, res, next) {
+    s123svc.importMissingPhotos(req)
+        .then(result => res.json(result))
         .catch(err => next(err));
 }
 

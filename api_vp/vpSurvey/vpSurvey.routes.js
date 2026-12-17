@@ -27,10 +27,12 @@ router.get('/observers', getObservers); //get pool-survey observers
 router.get('/years', getYears); //get pool-survey years
 router.get('/summary', getSummary);
 router.get('/', getAll);
-router.get('/s123', getS123);
-router.get('/s123/attachments', getS123attachments);
-router.get('/s123/services', getS123Services);
-router.get('/s123/uploads', getS123Uploads);
+// Survey123 reads are admin tools too: uploads returns whole rows, landowner
+// details and contributor emails included, and s123 proxies raw submissions.
+router.get('/s123', adminOnly('view Survey123 imports'), getS123);
+router.get('/s123/attachments', adminOnly('view Survey123 imports'), getS123attachments);
+router.get('/s123/services', adminOnly('view Survey123 imports'), getS123Services);
+router.get('/s123/uploads', adminOnly('view Survey123 imports'), getS123Uploads);
 router.get('/:id', getById);
 router.get('/:id/photos', getPhotos);
 router.get('/pool/:poolId', getByPoolId);

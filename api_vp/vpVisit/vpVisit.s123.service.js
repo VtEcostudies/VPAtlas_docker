@@ -23,7 +23,8 @@ module.exports = {
     getUpsertData,
     getAttachments,
     getUpsertAttachments,
-    getUpsertAll
+    getUpsertAll,
+    importMissingPhotos
 };
 
 //file scope list of vpvisit table columns retrieved on app startup (see 'getColumns()' below)
@@ -285,7 +286,7 @@ function fixJsonColumnsData(jsonData) {
     jsonData["visitFingerNailClams"]=jsonData["visitFingernailClam"]+0;
     jsonData["visitSpeciesOtherName"]=jsonData["visitOther"];
     jsonData["visitSpeciesComments"]=jsonData["visitMiscNotes"];
-    jsonData["visitFish"] = toBool(jsonData["visitFish"]);
+    jsonData["visitFish"] = vpS123Util.s123Bool(jsonData["visitFish"]); //'true'/'Yes' → true, 'false'/'No' → false, unanswered → null
     jsonData["visitFishCount"]=jsonData["visitFishCount"];
     jsonData["visitFishSize"]=jsonData["FishSize"];
     jsonData["visitFishSizeSmall"]=jsonData["visitFishSizeSmall"];
@@ -309,10 +310,6 @@ function fixJsonColumnsData(jsonData) {
     normalizeVisit(jsonData);
 
     return jsonData;
-}
-
-function toBool(val) {
-  return val === true || val === 'true' || val === 1 || val === '1';
 }
 
 /*
@@ -450,7 +447,8 @@ function upsertAttachments(req, jsonParent) {
   return new Promise((resolve, reject) => {
     if (!req.query.visitId) {reject({message:'visitId required to Upsert attachments.'})}
     try {
-      if (req.query) {update = !!req.query.update;}
+      // The UI sends update=false as the string 'false'; only 'true' overwrites.
+      if (req.query) {update = String(req.query.update) === 'true';}
       //const typeArr = ['WOFR','SPSA','JESA','BLSA','BSSA','FASH','CDFY','FNC','OTHER','POOL'];
       var valArr = [];
       var jsonArr = jsonParent.attachmentInfos;
@@ -488,16 +486,18 @@ function upsertAttachments(req, jsonParent) {
       //https://stackoverflow.com/questions/37300997/multi-row-insert-with-pg-promise
       columns = new db.pgp.helpers.ColumnSet(photoColumns, {table: 'vpvisit_photos'});
       query = db.pgp.helpers.insert(valArr, columns);
-      if (update) {
-        query += `
+      // Photos already imported are skipped (or refreshed, with update), so
+      // importing a visit's photos again never fails on a duplicate.
+      query += update
+        ? `
         ON CONFLICT ON CONSTRAINT "vpvisit_photos_unique_visitId_species_url"
-        DO UPDATE SET ("${photoColumns.join('","')}")=(EXCLUDED."${photoColumns.join('",EXCLUDED."')}")`;
-      }
+        DO UPDATE SET ("${photoColumns.join('","')}")=(EXCLUDED."${photoColumns.join('",EXCLUDED."')}")`
+        : ` ON CONFLICT ON CONSTRAINT "vpvisit_photos_unique_visitId_species_url" DO NOTHING`;
       query += ' RETURNING *';
       console.log('vpVisit.s123.service::upsertAttachments | query', query); //verbatim query with values for testing
       //console.log('vpVisit.s123.service::upsertAttachments | columns', columns);
       //console.log('vpVisit.s123.service::upsertAttachments | values', valArr);
-      db.pgpDb.many(query) //'many' for expected return values
+      db.pgpDb.any(query) //'any': DO NOTHING returns no row for a photo already there
         .then(res => {
           console.log('vpVisit.s123.service::upsertAttachments | pgpDb SUCCESS', res);
           resolve(res);
@@ -511,6 +511,57 @@ function upsertAttachments(req, jsonParent) {
       reject(err);
     }
   }); //end Promise
+}
+
+/*
+  Import every Survey123 photo whose visit is in VPAtlas but whose photo isn't.
+
+  Visits imported before 2026-05-26 never got their photos: the importer
+  asked for repeat-table relationships 1..8, the visit service numbers them
+  9..16, and every request failed quietly. Importing a visit again doesn't
+  help either, since an existing visit stops the import before the photo
+  step. This reads all of the service's photos in bulk (vpS123.service
+  getAllRepeatAttachments) and adds the missing ones. The URL is built the
+  same way as the per-visit import's, so photos already there are skipped
+  by the unique (visitId, species, url) constraint. Safe to run any time.
+*/
+async function importMissingPhotos(req) {
+  const serviceId = req.query.serviceId || defaultServiceId;
+  const atts = await vpS123Util.getAllRepeatAttachments(serviceId);
+  const visits = await query(`SELECT "visitId", "visitGlobalId"::text AS gid FROM vpvisit WHERE "visitGlobalId" IS NOT NULL`);
+  const visitOf = {};
+  visits.rows.forEach(r => { visitOf[r.gid.toLowerCase()] = r.visitId; });
+
+  const rows = [], notImported = new Set();
+  let unlinked = 0;
+  for (const a of atts) {
+    const species = attachFeatureIds[a.tableId];
+    if (!a.parentGlobalId || !species) { unlinked++; continue; }
+    const visitId = visitOf[a.parentGlobalId];
+    if (!visitId) { notImported.add(a.parentGlobalId); continue; }
+    rows.push({ visitPhotoVisitId: visitId, visitPhotoSpecies: species, visitPhotoUrl: a.url, visitPhotoName: a.name });
+  }
+
+  let added = [];
+  if (rows.length) {
+    const cs = new db.pgp.helpers.ColumnSet(['visitPhotoVisitId', 'visitPhotoSpecies', 'visitPhotoUrl', 'visitPhotoName'], { table: 'vpvisit_photos' });
+    added = await db.pgpDb.any(db.pgp.helpers.insert(rows, cs)
+      + ' ON CONFLICT ON CONSTRAINT "vpvisit_photos_unique_visitId_species_url" DO NOTHING'
+      + ' RETURNING "visitPhotoVisitId", "visitPhotoSpecies", "visitPhotoUrl"');
+  }
+  const result = {
+    serviceId,
+    photosInSurvey123: atts.length,
+    photosForImportedVisits: rows.length,
+    added: added.length,
+    alreadyImported: rows.length - added.length,
+    visitsGivenPhotos: new Set(added.map(r => r.visitPhotoVisitId)).size,
+    photosForVisitsNotImported: atts.length - rows.length - unlinked,
+    visitsNotImported: notImported.size,
+    unlinked
+  };
+  console.log('vpVisit.s123.service::importMissingPhotos |', result);
+  return result;
 }
 
 /*
