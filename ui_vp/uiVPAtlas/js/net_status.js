@@ -104,6 +104,25 @@ export async function isOnline() {
     return _cached.inflight;
 }
 
+// Did a request fail because the server couldn't be reached (offline,
+// signal dropped mid-upload, timeout), rather than because the server
+// refused it? Callers use this to say "saved on this device, try again
+// later" instead of showing a failure. Covers each shape a network
+// failure arrives in:
+//   • fetch() throwing: "Failed to fetch" (Chrome), "NetworkError …"
+//     (Firefox), "Load failed" (Safari), AbortError (timeout);
+//   • the SW's offline errorResponse(): a synthetic 503 whose JSON body
+//     api.js throws as { error: "<url> Offline" };
+//   • a gateway 502/503/504 while the API is down or restarting.
+export function isNetworkError(err) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    if (!err) return false;
+    if ([502, 503, 504].includes(err.status)) return true;
+    let text = [err.name, err.message, err.error]
+        .filter(s => typeof s === 'string').join(' ');
+    return /failed to fetch|networkerror|load failed|network request failed|aborterror|\boffline\b|(server )?error 50[234]\b/i.test(text);
+}
+
 // Force the next isOnline() call to re-probe (e.g. after an 'online'
 // event fires). Cheap; just invalidates the short cache.
 export function resetNetStatusCache() {

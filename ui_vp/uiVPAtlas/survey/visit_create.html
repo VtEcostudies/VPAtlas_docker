@@ -73,6 +73,7 @@
         .visit-message.info { background: #d1ecf1; color: #0c5460; }
         .visit-message.success { background: #d4edda; color: #155724; }
         .visit-message.error { background: #f8d7da; color: #721c24; }
+        .visit-message.warning { background: #fff3cd; color: #856404; }
 
         /* Upload progress overlay */
         body.uploading { cursor: wait !important; }
@@ -1303,6 +1304,7 @@
         import { setupProfileIcon } from '/js/profile_icon.js';
         import { saveVisit, loadVisit, loadAllVisits, createVisitState } from './js/visit_store.js';
         import { syncVisit } from './js/visit_sync.js';
+        import { isOnline, isNetworkError } from '/js/net_status.js';
         setupProfileIcon();
 
         const params = new URLSearchParams(window.location.search);
@@ -1829,16 +1831,19 @@
             // window that left field users vulnerable to iOS WebKit standalone-
             // PWA process eviction (which cold-reloads the page on resume).
             let inputSaveTimer = null;
-            document.addEventListener('input', () => {
+            // Re-check when the timer fires, not only when the edit happens:
+            // an Upload confirmed within 500 ms of the last edit has already
+            // marked the visit complete/uploaded, and a late draft save would
+            // put it back to 'draft' (then offered for upload a second time).
+            const draftSaveSoon = () => {
                 if (!currentVisitState || currentVisitState.status !== 'draft') return;
                 clearTimeout(inputSaveTimer);
-                inputSaveTimer = setTimeout(() => { saveLocal('draft'); }, 500);
-            });
-            document.addEventListener('change', () => {
-                if (!currentVisitState || currentVisitState.status !== 'draft') return;
-                clearTimeout(inputSaveTimer);
-                inputSaveTimer = setTimeout(() => { saveLocal('draft'); }, 500);
-            });
+                inputSaveTimer = setTimeout(() => {
+                    if (currentVisitState && currentVisitState.status === 'draft') saveLocal('draft');
+                }, 500);
+            };
+            document.addEventListener('input', draftSaveSoon);
+            document.addEventListener('change', draftSaveSoon);
 
             // Last-chance saves before iOS eviction / page reload / nav-away.
             // pagehide is the iOS-reliable signal fired before WebKit discards
@@ -1963,7 +1968,11 @@
                 // Save locally first as 'complete'
                 await saveLocal('complete');
 
-                if (navigator.onLine) {
+                // isOnline(), not navigator.onLine: a captive portal or dead
+                // Wi-Fi reports onLine === true, and the upload would then
+                // fail with an error (OFFLINE_CONTRACT.md).
+                showMsg('Checking connection...', 'info');
+                if (await isOnline()) {
                     showMsg('Uploading...', 'info');
                     showUploadOverlay('Uploading visit data...', '');
                     try {
@@ -2062,10 +2071,16 @@
                         }, 1000);
                     } catch(err) {
                         hideUploadOverlay();
-                        showMsg('Saved locally — upload failed: ' + (err.message || 'will retry later'), 'error');
+                        // Signal dropped mid-upload: the visit is saved on
+                        // this device, so this is "try later", not a failure.
+                        if (isNetworkError(err)) {
+                            showMsg("Couldn't reach the server — visit saved on this device. Upload it from My Visits when you have a better connection.", 'warning');
+                        } else {
+                            showMsg('Saved locally — upload failed: ' + (err.message || err.error || 'will retry later'), 'error');
+                        }
                     }
                 } else {
-                    showMsg('Offline — saved locally for later upload', 'info');
+                    showMsg('No connection — visit saved on this device. Upload it from My Visits when you have a connection.', 'warning');
                 }
             });
 

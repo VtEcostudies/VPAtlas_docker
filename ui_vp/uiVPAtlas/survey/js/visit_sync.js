@@ -10,8 +10,11 @@
     Manual retry — user clicks Upload for each visit.
 */
 import { loadVisit, saveVisit } from './visit_store.js';
+import { isOnline, isNetworkError } from '/js/net_status.js';
 
 const ME = 'visit_sync';
+const OFFLINE_MSG = 'No connection — visit saved on this device. Upload it when you have a connection.';
+const UNREACHABLE_MSG = "Couldn't reach the server — visit saved on this device. Try Upload again when you have a better connection.";
 let syncInProgress = false;
 
 // =============================================================================
@@ -22,19 +25,24 @@ export async function syncVisit(uuid) {
         sendSyncStatus('warning', 'Upload already in progress');
         return false;
     }
-    if (!navigator.onLine) {
-        sendSyncStatus('warning', 'No network — visit saved locally for later upload');
-        return false;
-    }
     if (!uuid) {
         sendSyncStatus('error', 'No visit UUID to sync');
         return false;
     }
 
+    // Claim the lock before the (async) connection check so a second tap
+    // during the probe can't start a parallel upload.
     syncInProgress = true;
-    sendSyncStatus('info', 'Uploading visit data...');
 
     try {
+        // isOnline(), not navigator.onLine: a captive portal or dead Wi-Fi
+        // reports onLine === true (OFFLINE_CONTRACT.md).
+        if (!(await isOnline())) {
+            sendSyncStatus('warning', OFFLINE_MSG);
+            return false;
+        }
+        sendSyncStatus('info', 'Uploading visit data...');
+
         let visit = await loadVisit(uuid);
         if (!visit) {
             sendSyncStatus('error', 'Visit not found in local storage');
@@ -101,7 +109,10 @@ export async function syncVisit(uuid) {
 
     } catch (err) {
         console.error(`${ME}: upload failed`, err);
-        sendSyncStatus('error', `Upload failed: ${err.message || 'Unknown error'}`);
+        // Signal dropped mid-upload: the visit is still on this device and
+        // the Upload button stays, so it's "try later", not a failure.
+        if (isNetworkError(err)) sendSyncStatus('warning', UNREACHABLE_MSG);
+        else sendSyncStatus('error', `Upload failed: ${err.message || 'Unknown error'}`);
         return false;
     } finally {
         syncInProgress = false;
@@ -296,6 +307,11 @@ export async function syncAllCompleted() {
     let all = [...pending, ...drafts.filter(d => d.visitPoolId)]; // only drafts with a poolId
     if (!all.length) {
         sendSyncStatus('info', 'No visits to upload');
+        return;
+    }
+    // One message for the batch, not one per visit.
+    if (!(await isOnline())) {
+        sendSyncStatus('warning', 'No connection — visits saved on this device. Upload them when you have a connection.');
         return;
     }
     let success = 0, fail = 0;
